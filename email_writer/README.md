@@ -37,3 +37,16 @@ python app.py
 python -m unittest tests.test_core -v
 xvfb-run -a python -m unittest tests.test_gui -v   # 디스플레이가 없는 환경
 ```
+
+## Windows 실행 파일(exe)
+GitHub Actions의 **Build EmailWriter.exe** 워크플로가 Windows에서 PyInstaller로 `EmailWriter.exe`를 빌드합니다.
+1. 저장소의 **Actions** 탭에서 *Build EmailWriter.exe* 워크플로의 최근 실행을 엽니다(**Run workflow**로 직접 실행할 수도 있습니다).
+2. 페이지 아래쪽 **Artifacts**에서 `EmailWriter-windows`를 내려받아 압축을 풉니다.
+3. `EmailWriter.exe`를 실행합니다. Python을 설치하지 않아도 됩니다.
+
+> 서명되지 않은 exe라서 처음 실행할 때 Windows SmartScreen 경고가 나올 수 있습니다. 그럴 때는 "추가 정보 → 실행"을 누르세요.
+
+직접 빌드하려면 Windows에서 다음 명령을 실행합니다:
+```bash
+pip install pyinstaller && pyinstaller --onefile --windowed --name EmailWriter app.py
+```

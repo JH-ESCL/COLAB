@@ -308,6 +308,8 @@ class EmailWriterApp:
 def main():
     root = tk.Tk()
     EmailWriterApp(root)
+    if "--smoke-test" in sys.argv:  # 빌드 검증용: 창을 띄운 뒤 자동 종료
+        root.after(1500, root.destroy)
     root.mainloop()
 
 
