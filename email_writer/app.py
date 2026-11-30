@@ -1,0 +1,315 @@
+"""대충 적은 메모 → 깔끔한 이메일 (로컬 LLM 사용) GUI.
+
+실행: python app.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from llm_client import LLMError, chat, list_models  # noqa: E402
+from prompt import LANGUAGES, TONES, build_messages, split_subject  # noqa: E402
+
+CONFIG_PATH = Path(os.environ.get("EMAIL_WRITER_CONFIG", Path.home() / ".email_writer.json"))
+
+DEFAULTS = {
+    "base_url": "http://localhost:11434/v1",
+    "api_key": "",
+    "model": "",
+    "save_key": False,
+    "tone": "격식 (비즈니스)",
+    "language": "한국어",
+    "sender": "",
+    "temperature": 0.4,
+}
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    data = dict(cfg)
+    if not data.get("save_key"):
+        data["api_key"] = ""
+    try:
+        CONFIG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(CONFIG_PATH, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+class EmailWriterApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.cfg = load_config()
+        self.events: queue.Queue = queue.Queue()
+        self.worker: threading.Thread | None = None
+        self.stop_flag = threading.Event()
+        self.raw_output = ""
+
+        root.title("메일 다듬기 — Local LLM Email Writer")
+        root.geometry("1100x760")
+        root.minsize(820, 600)
+        self._setup_style()
+        self._build()
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.after(50, self._poll)
+
+    # ---------- UI ----------
+    def _setup_style(self):
+        style = ttk.Style(self.root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("Title.TLabel", font=("TkDefaultFont", 13, "bold"))
+        style.configure("Accent.TButton", font=("TkDefaultFont", 11, "bold"), padding=(14, 6))
+        style.configure("Status.TLabel", foreground="#555")
+
+    def _build(self):
+        pad = {"padx": 6, "pady": 4}
+        outer = ttk.Frame(self.root, padding=10)
+        outer.pack(fill="both", expand=True)
+
+        # --- 연결 설정 ---
+        conn = ttk.LabelFrame(outer, text=" LLM 연결 설정 ", padding=8)
+        conn.pack(fill="x")
+        conn.columnconfigure(1, weight=3)
+        conn.columnconfigure(3, weight=2)
+
+        ttk.Label(conn, text="서버 주소").grid(row=0, column=0, sticky="w", **pad)
+        self.url_var = tk.StringVar(value=self.cfg["base_url"])
+        ttk.Entry(conn, textvariable=self.url_var).grid(row=0, column=1, sticky="ew", **pad)
+
+        ttk.Label(conn, text="API Key").grid(row=0, column=2, sticky="w", **pad)
+        self.key_var = tk.StringVar(value=self.cfg["api_key"])
+        self.key_entry = ttk.Entry(conn, textvariable=self.key_var, show="•")
+        self.key_entry.grid(row=0, column=3, sticky="ew", **pad)
+        self.show_key = tk.BooleanVar(value=False)
+        ttk.Checkbutton(conn, text="보기", variable=self.show_key,
+                        command=lambda: self.key_entry.config(show="" if self.show_key.get() else "•")
+                        ).grid(row=0, column=4, sticky="w")
+
+        ttk.Label(conn, text="모델").grid(row=1, column=0, sticky="w", **pad)
+        self.model_var = tk.StringVar(value=self.cfg["model"])
+        self.model_box = ttk.Combobox(conn, textvariable=self.model_var)
+        self.model_box.grid(row=1, column=1, sticky="ew", **pad)
+
+        btns = ttk.Frame(conn)
+        btns.grid(row=1, column=2, columnspan=3, sticky="w", **pad)
+        ttk.Button(btns, text="모델 목록 불러오기", command=self.fetch_models).pack(side="left")
+        self.save_key_var = tk.BooleanVar(value=bool(self.cfg.get("save_key")))
+        ttk.Checkbutton(btns, text="API Key 저장", variable=self.save_key_var).pack(side="left", padx=10)
+
+        # --- 옵션 ---
+        opts = ttk.Frame(outer, padding=(0, 8, 0, 0))
+        opts.pack(fill="x")
+        ttk.Label(opts, text="어조").pack(side="left")
+        self.tone_var = tk.StringVar(value=self.cfg["tone"])
+        ttk.Combobox(opts, textvariable=self.tone_var, values=list(TONES), state="readonly",
+                     width=16).pack(side="left", padx=(4, 14))
+        ttk.Label(opts, text="언어").pack(side="left")
+        self.lang_var = tk.StringVar(value=self.cfg["language"])
+        ttk.Combobox(opts, textvariable=self.lang_var, values=list(LANGUAGES), state="readonly",
+                     width=9).pack(side="left", padx=(4, 14))
+        ttk.Label(opts, text="받는 사람").pack(side="left")
+        self.recipient_var = tk.StringVar()
+        ttk.Entry(opts, textvariable=self.recipient_var, width=18).pack(side="left", padx=(4, 14))
+        ttk.Label(opts, text="보내는 사람").pack(side="left")
+        self.sender_var = tk.StringVar(value=self.cfg["sender"])
+        ttk.Entry(opts, textvariable=self.sender_var, width=18).pack(side="left", padx=(4, 0))
+
+        # --- 입력/출력 ---
+        panes = ttk.PanedWindow(outer, orient="horizontal")
+        panes.pack(fill="both", expand=True, pady=(10, 0))
+
+        left = ttk.Frame(panes)
+        ttk.Label(left, text="대충 적은 내용", style="Title.TLabel").pack(anchor="w")
+        self.input_text = ScrolledText(left, wrap="word", font=("TkDefaultFont", 11), undo=True,
+                                       relief="solid", borderwidth=1)
+        self.input_text.pack(fill="both", expand=True, pady=(4, 4))
+        ttk.Label(left, text="추가 요청 (선택, 예: 3문단 이내, 일정 재확인 강조)").pack(anchor="w")
+        self.extra_var = tk.StringVar()
+        ttk.Entry(left, textvariable=self.extra_var).pack(fill="x", pady=(2, 6))
+        lbtns = ttk.Frame(left)
+        lbtns.pack(fill="x")
+        self.gen_btn = ttk.Button(lbtns, text="✉  이메일 생성  (Ctrl+Enter)", style="Accent.TButton",
+                                  command=self.generate)
+        self.gen_btn.pack(side="left")
+        self.stop_btn = ttk.Button(lbtns, text="중지", command=self.stop, state="disabled")
+        self.stop_btn.pack(side="left", padx=6)
+        ttk.Button(lbtns, text="입력 지우기",
+                   command=lambda: self.input_text.delete("1.0", "end")).pack(side="right")
+        panes.add(left, weight=1)
+
+        right = ttk.Frame(panes)
+        ttk.Label(right, text="완성된 이메일", style="Title.TLabel").pack(anchor="w")
+        subj = ttk.Frame(right)
+        subj.pack(fill="x", pady=(4, 4))
+        ttk.Label(subj, text="제목").pack(side="left")
+        self.subject_var = tk.StringVar()
+        ttk.Entry(subj, textvariable=self.subject_var, font=("TkDefaultFont", 11)).pack(
+            side="left", fill="x", expand=True, padx=(6, 0))
+        self.output_text = ScrolledText(right, wrap="word", font=("TkDefaultFont", 11), undo=True,
+                                        relief="solid", borderwidth=1)
+        self.output_text.pack(fill="both", expand=True)
+        rbtns = ttk.Frame(right)
+        rbtns.pack(fill="x", pady=(6, 0))
+        ttk.Button(rbtns, text="전체 복사", command=self.copy_all).pack(side="left")
+        ttk.Button(rbtns, text="본문만 복사", command=self.copy_body).pack(side="left", padx=6)
+        ttk.Button(rbtns, text="다시 생성", command=self.generate).pack(side="right")
+        panes.add(right, weight=1)
+
+        self.status_var = tk.StringVar(value="준비됨 — 서버 주소/키/모델을 입력하고 메모를 적어주세요.")
+        ttk.Label(outer, textvariable=self.status_var, style="Status.TLabel").pack(anchor="w", pady=(8, 0))
+
+        self.root.bind_all("<Control-Return>", lambda e: (self.generate(), "break")[1])
+
+    # ---------- helpers ----------
+    def _conn(self):
+        return self.url_var.get(), self.key_var.get(), self.model_var.get()
+
+    def _set_busy(self, busy: bool):
+        self.gen_btn.config(state="disabled" if busy else "normal")
+        self.stop_btn.config(state="normal" if busy else "disabled")
+
+    def _collect_cfg(self) -> dict:
+        return {
+            "base_url": self.url_var.get().strip(),
+            "api_key": self.key_var.get().strip(),
+            "model": self.model_var.get().strip(),
+            "save_key": self.save_key_var.get(),
+            "tone": self.tone_var.get(),
+            "language": self.lang_var.get(),
+            "sender": self.sender_var.get().strip(),
+            "temperature": self.cfg.get("temperature", 0.4),
+        }
+
+    def _run_bg(self, fn):
+        self.worker = threading.Thread(target=fn, daemon=True)
+        self.worker.start()
+
+    # ---------- actions ----------
+    def fetch_models(self):
+        url, key, _ = self._conn()
+        self.status_var.set("모델 목록을 불러오는 중…")
+
+        def work():
+            try:
+                self.events.put(("models", list_models(url, key)))
+            except LLMError as e:
+                self.events.put(("error", str(e)))
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("error", f"알 수 없는 오류: {e}"))
+
+        self._run_bg(work)
+
+    def generate(self):
+        if self.worker and self.worker.is_alive():
+            return
+        draft = self.input_text.get("1.0", "end").strip()
+        if not draft:
+            messagebox.showwarning("입력 필요", "이메일로 만들 내용을 입력하세요.")
+            return
+        url, key, model = self._conn()
+        if not model.strip():
+            messagebox.showwarning("모델 필요", "모델 이름을 입력하거나 '모델 목록 불러오기'를 누르세요.")
+            return
+        save_config(self._collect_cfg())
+        messages = build_messages(draft, self.tone_var.get(), self.lang_var.get(),
+                                  self.recipient_var.get(), self.sender_var.get(), self.extra_var.get())
+        self.subject_var.set("")
+        self.output_text.delete("1.0", "end")
+        self.raw_output = ""
+        self.stop_flag.clear()
+        self._set_busy(True)
+        self.status_var.set(f"'{model}' 모델로 작성 중…")
+        temp = float(self.cfg.get("temperature", 0.4))
+
+        def work():
+            try:
+                text = chat(url, key, model, messages, temperature=temp,
+                            on_token=lambda t: self.events.put(("token", t)),
+                            should_stop=self.stop_flag.is_set)
+                self.events.put(("done", text))
+            except LLMError as e:
+                self.events.put(("error", str(e)))
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("error", f"알 수 없는 오류: {e}"))
+
+        self._run_bg(work)
+
+    def stop(self):
+        self.stop_flag.set()
+        self.status_var.set("중지 요청됨…")
+
+    def _poll(self):
+        try:
+            while True:
+                kind, payload = self.events.get_nowait()
+                if kind == "token":
+                    self.raw_output += payload
+                    self.output_text.insert("end", payload)
+                    self.output_text.see("end")
+                elif kind == "done":
+                    subject, body = split_subject(payload or self.raw_output)
+                    self.subject_var.set(subject)
+                    self.output_text.delete("1.0", "end")
+                    self.output_text.insert("1.0", body)
+                    self._set_busy(False)
+                    self.status_var.set("완료 — 결과를 수정한 뒤 복사해 사용하세요."
+                                        if not self.stop_flag.is_set() else "중지됨")
+                elif kind == "models":
+                    self.model_box.config(values=payload)
+                    if payload and self.model_var.get() not in payload:
+                        self.model_var.set(payload[0])
+                    self.status_var.set(f"모델 {len(payload)}개를 불러왔습니다.")
+                elif kind == "error":
+                    self._set_busy(False)
+                    self.status_var.set("오류: " + payload)
+                    messagebox.showerror("오류", payload)
+        except queue.Empty:
+            pass
+        self.root.after(50, self._poll)
+
+    def _copy(self, text: str, what: str):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.status_var.set(f"{what}을(를) 클립보드에 복사했습니다.")
+
+    def copy_all(self):
+        subject = self.subject_var.get().strip()
+        body = self.output_text.get("1.0", "end").strip()
+        self._copy((f"제목: {subject}\n\n" if subject else "") + body, "제목+본문")
+
+    def copy_body(self):
+        self._copy(self.output_text.get("1.0", "end").strip(), "본문")
+
+    def on_close(self):
+        save_config(self._collect_cfg())
+        self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    EmailWriterApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
