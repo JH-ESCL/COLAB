@@ -39,7 +39,9 @@ xvfb-run -a python -m unittest tests.test_gui -v   # 디스플레이가 없는 �
 ```
 
 ## Windows 실행 파일(exe)
-GitHub Actions의 **Build EmailWriter.exe** 워크플로가 Windows에서 PyInstaller로 `EmailWriter.exe`를 빌드합니다.
+**바로 받기:** https://github.com/JH-ESCL/COLAB/releases/download/email-writer-latest/EmailWriter.exe (로그인 불필요)
+
+GitHub Actions의 **Build EmailWriter.exe** 워크플로가 Windows에서 PyInstaller로 `EmailWriter.exe`를 빌드하고, 위 Release(`email-writer-latest`)에 올립니다. Actions 결과물로 받는 방법은 아래와 같습니다(로그인 필요):
 1. 저장소의 **Actions** 탭에서 *Build EmailWriter.exe* 워크플로의 최근 실행을 엽니다(**Run workflow**로 직접 실행할 수도 있습니다).
 2. 페이지 아래쪽 **Artifacts**에서 `EmailWriter-windows`를 내려받아 압축을 풉니다.
 3. `EmailWriter.exe`를 실행합니다. Python을 설치하지 않아도 됩니다.

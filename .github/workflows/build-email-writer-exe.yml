@@ -14,6 +14,8 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: email_writer
@@ -46,3 +48,18 @@ jobs:
         with:
           name: EmailWriter-windows
           path: email_writer/dist/EmailWriter.exe
+
+      - name: Publish to release "email-writer-latest" (login-free download)
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=email-writer-latest
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "EmailWriter (latest build)" \
+              --notes "로컬 LLM 이메일 작성 GUI의 Windows 실행 파일입니다. EmailWriter.exe를 내려받아 실행하세요."
+          fi
+          gh release upload "$TAG" dist/EmailWriter.exe -R "$GITHUB_REPOSITORY" --clobber
+          echo "Download: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/EmailWriter.exe"
