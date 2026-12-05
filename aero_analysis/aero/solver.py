@@ -1,0 +1,157 @@
+"""해석 실행: 메시 → 유동 해석(받음각별) → 하중/계수 → 파일·그림 출력."""
+import csv
+import json
+import os
+import time
+
+import numpy as np
+
+from . import loads, newtonian, panel, roi as roi_mod, viscous
+from .config import flow_state, freestream_dir
+from .geometry import load_step
+
+
+def choose_method(method, M, log):
+    if method != "auto":
+        return method
+    if M < 0.85:
+        if M > 0.7:
+            log(f"  [주의] M={M:.2f}: 아음속 패널법의 압축성 보정 신뢰도가 낮아지는 영역입니다.")
+        return "panel"
+    if M < 1.2:
+        log(f"  [주의] M={M:.2f} 천음속: 이 도구의 두 방법 모두 정확하지 않습니다. "
+            f"{'패널법' if M < 1 else '수정 Newton법'}으로 계산합니다. CFD를 권장합니다.")
+        return "panel" if M < 1.0 else "newtonian"
+    if M < 3.0:
+        log(f"  [주의] M={M:.2f}: 수정 Newton법은 M>3 극초음속에서 정확도가 좋습니다. 경향 파악용으로 쓰세요.")
+    return "newtonian"
+
+
+class Results:
+    """해석 결과 묶음 (plots 모듈이 사용)."""
+
+    def __init__(self, cfg, mesh, state, ref, method, masks):
+        self.cfg, self.mesh, self.state, self.ref = cfg, mesh, state, ref
+        self.method, self.masks = method, masks
+        self.cases = []
+        self.primary = None
+
+
+def run_analysis(cfg, log=print, make_plots=True):
+    t0 = time.time()
+    out_dir = cfg["output"]["dir"]
+    os.makedirs(out_dir, exist_ok=True)
+
+    log(f"[1/4] STEP 읽기·메시 생성: {cfg['geometry']['step_file']}")
+    mesh = load_step(cfg["geometry"], log, refine=cfg["roi"])
+    log("  " + mesh.summary())
+    if mesh.open_edges:
+        log(f"  [주의] 열린 모서리 {mesh.open_edges}개: 닫힌 솔리드가 아니면 패널법 결과가 부정확합니다."
+            " geometry.heal: true 를 시도해 보세요.")
+
+    state = flow_state(cfg["flow"])
+    ref = loads.default_reference(mesh, cfg["reference"])
+    method = choose_method(cfg["analysis"]["method"], state["M"], log)
+    if mesh.n > 12000:
+        log(f"  [주의] 패널 {mesh.n}개: 영향계수 행렬에 약 {2 * 8 * mesh.n ** 2 / 2**30:.1f} GB 메모리가 필요합니다.")
+    log(f"  자유류: M={state['M']:.3f}, V={state['V']:.2f} m/s, ρ={state['rho']:.4f} kg/m³, "
+        f"q={state['q']:.1f} Pa, Re/m={state['rho'] * state['V'] / state['mu']:.3e}")
+    log(f"  기준값: S={ref['area']:.4g} m², c={ref['chord']:.4g} m, b={ref['span']:.4g} m, "
+        f"모멘트 기준점={np.round(ref['moment_center'], 4).tolist()}")
+    masks = {"total": np.ones(mesh.n, bool)}
+    masks.update(roi_mod.select_all(mesh, cfg["roi"], log))
+    for k, m in masks.items():
+        if k != "total":
+            log(f"  ROI '{k}': 패널 {m.sum()}개, 면적 {mesh.area[m].sum():.4g} m²")
+
+    res = Results(cfg, mesh, state, ref, method, masks)
+    alpha0 = float(cfg["flow"]["alpha"])
+    beta = float(cfg["flow"]["beta"])
+    alphas = cfg["flow"]["alpha_sweep"] or []
+    alphas = sorted(set([float(a) for a in alphas] + [alpha0]))
+
+    log(f"[2/4] 유동 해석: {'소스-더블릿 패널법' if method == 'panel' else '수정 Newton법'}, "
+        f"받음각 {alphas} deg, 옆미끄럼각 {beta} deg")
+    solver = panel.PanelSolver(mesh, cfg, log) if method == "panel" else None
+    a_cfg = cfg["analysis"]
+    for a in alphas:
+        vhat = freestream_dir(a, beta)
+        if method == "panel":
+            V, cp0, _ = solver.solve(vhat)
+            cp = panel.compressibility(cp0, state["M"], state["gamma"], a_cfg["compressibility"])
+        else:
+            V, cp, _ = newtonian.solve(mesh, vhat, state["M"], state["gamma"], a_cfg["newtonian_shadow"])
+        if a_cfg["viscous"]:
+            tau, cf, rex = viscous.skin_friction(mesh, vhat, V, state, a_cfg["transition_re"])
+        else:
+            tau, cf, rex = None, np.zeros(mesh.n), np.zeros(mesh.n)
+        Fp, Ff = loads.panel_forces(mesh, cp, tau, state["q"])
+        coef = {k: loads.coefficients(mesh, m, Fp, Ff, ref, state["q"], a, vhat)
+                for k, m in masks.items() if m.any()}
+        for k, m in masks.items():
+            if m.any():
+                coef[k].update(cp_min=float(cp[m].min()), cp_max=float(cp[m].max()),
+                               cp_mean=float((cp[m] * mesh.area[m]).sum() / mesh.area[m].sum()))
+        if method == "panel" and len(solver.te_nodes):
+            beta_pg = np.sqrt(max(1 - state["M"] ** 2, 1e-6))
+            Di, Lt = panel.trefftz(mesh, solver.wA, solver.wB, solver.wT, solver.last_mu, vhat,
+                                   solver.last_wdir)
+            # 압축성: 순환(양력) ∝ 1/β 로 근사 보정, 유도항력 ∝ CL² 이므로 1/β²
+            ct = coef["total"]
+            ct["CL_trefftz"] = Lt / ref["area"] / beta_pg
+            ct["CDi_trefftz"] = Di / ref["area"] / beta_pg ** 2
+            ct["CD_trefftz_total"] = ct["CDi_trefftz"] + ct["CD_f"]
+        case = {"alpha": a, "beta": beta, "vhat": vhat, "V": V, "cp": cp, "cf": cf, "re_x": rex,
+                "Fp": Fp, "Ff": Ff, "coef": coef}
+        res.cases.append(case)
+        if a == alpha0:
+            res.primary = case
+        c = coef["total"]
+        msg = (f"  α={a:6.2f}°  CL={c['CL']:+.4f}  CD={c['CD']:+.5f} (압력 {c['CD_p']:+.5f}, "
+               f"마찰 {c['CD_f']:+.5f})  Cm={c['Cm']:+.4f}")
+        if "CDi_trefftz" in c:
+            msg += f"  | Trefftz: CL={c['CL_trefftz']:+.4f} CDi={c['CDi_trefftz']:.5f}"
+        log(msg)
+    if method == "panel":
+        cpc = panel.cp_critical(state["M"])
+        if np.isfinite(cpc) and res.primary["cp"].min() < cpc:
+            log(f"  [주의] 최소 Cp {res.primary['cp'].min():.2f} < 임계 Cp* {cpc:.2f}: "
+                "국부 초음속 영역이 있어 아음속 패널법 가정이 깨집니다.")
+
+    log("[3/4] 결과 파일 저장")
+    _write_outputs(res, out_dir, log)
+    if make_plots:
+        log("[4/4] matplotlib 그림 출력")
+        from . import plots
+        plots.make_all(res, log)
+    log(f"완료 ({time.time() - t0:.1f} s) → {out_dir}")
+    return res
+
+
+def _write_outputs(res, out_dir, log):
+    st = {k: float(v) for k, v in res.state.items()}
+    summary = {"method": res.method, "freestream": st, "reference": res.ref,
+               "mesh": {"panels": res.mesh.n, "nodes": len(res.mesh.nodes)},
+               "cases": [{"alpha": c["alpha"], "beta": c["beta"], "coefficients": c["coef"]}
+                         for c in res.cases]}
+    with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2,
+                  default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    keys = ["CL", "CD", "CD_p", "CD_f", "CY", "Cl", "Cm", "Cn", "L/D", "L", "D", "Y",
+            "cp_min", "cp_max", "area", "panels", "CL_trefftz", "CDi_trefftz", "CD_trefftz_total"]
+    with open(os.path.join(out_dir, "coefficients.csv"), "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["region", "alpha_deg", "beta_deg"] + keys)
+        for c in res.cases:
+            for reg, co in c["coef"].items():
+                w.writerow([reg, c["alpha"], c["beta"]] + [co.get(k, "") for k in keys])
+    if res.cfg["output"]["save_panels_csv"]:
+        m, c = res.mesh, res.primary
+        cols = [m.centroid, m.normal, m.area[:, None], m.face[:, None], c["cp"][:, None],
+                c["cf"][:, None], c["Fp"] + c["Ff"]]
+        cols += [res.masks[k][:, None].astype(int) for k in res.masks if k != "total"]
+        head = ["x", "y", "z", "nx", "ny", "nz", "area", "face", "cp", "cf", "Fx", "Fy", "Fz"]
+        head += [f"roi_{k}" for k in res.masks if k != "total"]
+        np.savetxt(os.path.join(out_dir, "panels.csv"), np.hstack(cols), delimiter=",",
+                   header=",".join(head), comments="", fmt="%.6g")
+    log(f"  summary.json, coefficients.csv{', panels.csv' if res.cfg['output']['save_panels_csv'] else ''}")
