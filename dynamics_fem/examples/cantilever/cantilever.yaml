@@ -1,0 +1,48 @@
+# 외팔보 검증 예제: 100 x 10 x 10 mm 강재 사각봉, x=0 고정, 끝단(x=100)에 -z 방향 100 N 계단하중
+# 이론값: 1차 고유진동수 ≈ 835 Hz (Euler-Bernoulli), 정적 처짐 PL^3/3EI = 0.1905 mm,
+#         비감쇠 계단하중 응답의 최대 처짐 = 2 x 정적 처짐
+geometry:
+  step_file: cantilever.step
+  unit: mm
+
+mesh:
+  size: 2.5
+  order: 2
+
+materials:
+  - name: steel
+    E: 210e9
+    nu: 0.3
+    density: 7850
+
+constraints:
+  - name: root
+    type: fixed
+    where: {plane: {axis: x, value: min}}
+
+loads:
+  - name: tip
+    type: force
+    where: {plane: {axis: x, value: max}}
+    vector: [0, 0, -100]
+    time: {type: step}
+
+damping:
+  type: none
+
+analysis:
+  static: true
+  modal:
+    n_modes: 8
+  transient:
+    method: direct
+    end_time: 0.004
+    time_step: 2.0e-6
+    output_frames: 50
+
+probes:
+  - name: tip
+    point: [100, 5, 5]
+
+output:
+  dir: results

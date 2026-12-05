@@ -1,0 +1,57 @@
+# L-브래킷 충격 해석 예제
+#  - 바닥판 볼트 구멍 2개(면 10, 11) 고정
+#  - 세로판 구멍(면 6)에 -z 방향 1 kN, 3 ms 반정현 충격하중 + 중력
+#  - 면 번호 확인: dynfem inspect bracket.step --png faces.png
+geometry:
+  step_file: bracket.step
+  unit: mm
+
+mesh:
+  size: 4.0
+  order: 2
+
+materials:
+  - name: al6061            # 라이브러리 물성 사용 (E=68.9 GPa, nu=0.33, 2700 kg/m3)
+
+constraints:
+  - name: bolts
+    type: fixed
+    where: {surfaces: [10, 11]}
+
+loads:
+  - name: shock
+    type: force
+    where: {surfaces: [6]}
+    vector: [0, 0, -1000]
+    time: {type: half_sine, duration: 0.003, t0: 0.001}
+  - name: gravity
+    type: acceleration
+    vector: [0, 0, -9.81]
+
+damping:
+  type: modal
+  ratio: 0.02
+
+analysis:
+  static: true
+  modal:
+    n_modes: 20
+  transient:
+    method: direct
+    end_time: 0.02
+    time_step: 2.0e-5
+    output_frames: 100
+  harmonic:                 # 구멍(면 6)에 20 N 진폭 정현 가진
+    freq_range: [50, 4000]
+    n_points: 400
+    loads: [shock]
+    load_scale: 0.02
+
+probes:
+  - name: load_hole_top
+    point: [4, 30, 61]
+  - name: arm_top
+    point: [4, 30, 70]
+
+output:
+  dir: results
