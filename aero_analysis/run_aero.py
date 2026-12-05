@@ -4,6 +4,7 @@
   python run_aero.py examples/wing_body.yaml
   python run_aero.py examples/wing_body.yaml --alpha 6 --mach 0.4 --out results_a6
   python run_aero.py examples/wing_body.yaml --list-faces      # ROI 지정용 STEP 면 번호 확인
+  python run_aero.py --gui [설정 파일]                            # GUI 로 열기 (= python aero_gui.py)
 """
 import argparse
 import sys
@@ -15,6 +16,12 @@ from aero.config import load_config
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="STEP 형상 공력 해석 (패널법 / 수정 Newton법)")
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--gui" in argv:
+        from aero.gui import main as gui_main
+        rest = [x for x in argv if x != "--gui"]
+        return gui_main([sys.argv[0]] + rest)
     ap.add_argument("config", help="설정 파일 (.yaml / .yml / .json)")
     ap.add_argument("--step", help="STEP 파일 경로 (설정 파일 값 대신)")
     ap.add_argument("--alpha", type=float, help="받음각 [deg]")

@@ -183,7 +183,10 @@ def _gmsh_mesh(g, scale, heal, algorithm=6):
     """scale: 모든 요소 크기에 곱하는 배율(패널 수 조절용)."""
     import gmsh
     m = g["mesh"]
-    gmsh.initialize(readConfigFiles=False)
+    try:   # interruptible=False: 메인 스레드가 아닌 곳(GUI 작업 스레드)에서도 동작
+        gmsh.initialize(readConfigFiles=False, interruptible=False)
+    except TypeError:
+        gmsh.initialize(readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0)
         gmsh.option.setNumber("Geometry.OCCScaling", g["unit_scale"])
