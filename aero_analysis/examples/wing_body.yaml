@@ -1,0 +1,83 @@
+# 날개-동체 예제 (STEP 단위 mm)
+# 좌표계: x 기수→꼬리(하류), y 오른쪽 날개, z 위.  STEP 형상을 이 방향으로 맞춰 주세요.
+
+geometry:
+  step_file: wing_body.step       # 이 설정 파일 기준 상대 경로
+  unit_scale: 0.001               # mm → m
+  fuse: true                      # 여러 솔리드를 하나로 합침
+  mesh:
+    size_min: 0.003               # [m]
+    size_max: 0.06                # [m]  ROI 밖 기본 크기
+    curvature_points: 12          # 곡률 기반 세분화 (원 한 바퀴당 요소 수)
+    max_panels: 8000              # 많을수록 정확. 메모리 ≈ 16·N² byte (8000 → 약 1 GB)
+    refine:                       # ROI가 아닌 곳의 국부 세분화 (roi 와 같은 형식 + mesh_size)
+      - {type: box, min: [0.50, -1.0, -0.2], max: [1.20, -0.095, 0.2], mesh_size: 0.02}   # 왼쪽 날개
+
+# ---------------------------------------------------------- 공력 파라미터
+flow:
+  mach: 0.3                       # 또는 velocity: 100.0  [m/s]
+  altitude: 1000.0                # [m] ISA (temperature/pressure/density 로 직접 지정 가능)
+  alpha: 4.0                      # [deg] 상세 그림을 그릴 받음각
+  beta: 0.0                       # [deg]
+  alpha_sweep: [-2, 0, 2, 4, 6, 8]
+
+reference:
+  area: 0.486                     # [m^2] 날개 기준 면적
+  chord: 0.28                     # [m]   평균 공력 시위 (Cm)
+  span: 1.8                       # [m]   (Cl, Cn)
+  moment_center: [0.777, 0.0, -0.02]
+
+# ---------------------------------------------------------- 해석 파라미터
+analysis:
+  method: auto                    # auto | panel | newtonian
+  lifting: true                   # 뒷전 Kutta 조건 + 후류
+  te_max_wedge_deg: 60            # 이보다 뾰족한 하류 모서리를 뒷전으로 판정
+  wake_length: 30                 # 후류 길이 = 30 × 형상 최대 치수
+  wake_direction: body            # body: +x축 방향 고정 후류 | freestream: 자유류 방향
+  compressibility: karman-tsien   # karman-tsien | prandtl-glauert | none
+  viscous: true                   # 표면마찰(평판 상관식)
+  transition_re: 5.0e+5           # 천이 Re_x (0 = 완전 난류)
+
+# ---------------------------------------------------------- 관심 영역
+roi:
+  - name: right_wing
+    type: box
+    min: [0.50, 0.095, -0.20]
+    max: [1.20, 1.000,  0.20]
+    mesh_size: 0.02               # [m] (선택) 이 영역의 패널 크기
+  - name: right_wing_upper        # 윗면만 (법선이 +z 쪽인 패널)
+    type: box
+    min: [0.50, 0.095, -0.20]
+    max: [1.20, 1.000,  0.20]
+    normal: [0, 0, 1]
+    normal_min_dot: 0.0
+  - name: nose
+    type: sphere
+    center: [0.0, 0.0, 0.0]
+    radius: 0.25
+  - name: fuselage
+    type: cylinder
+    p0: [-0.01, 0, 0]
+    p1: [1.81, 0, 0]
+    radius: 0.092
+
+# ---------------------------------------------------------- 출력
+output:
+  dir: results/wing_body
+  dpi: 150
+  show: false
+  plots: [surface, roi, sections, loads, distribution, sweep, cf]
+  sections:
+    - roi: right_wing
+      axis: y                     # y = 일정 단면 → Cp vs x/c
+      positions: [0.2, 0.45, 0.7, 0.85]
+    - roi: fuselage
+      axis: x                     # x = 일정 단면 → Cp vs 둘레 각
+      positions: [0.3, 1.4]
+  distribution:
+    - roi: right_wing
+      axis: y
+      bins: 25
+    - roi: fuselage
+      axis: x
+      bins: 30
