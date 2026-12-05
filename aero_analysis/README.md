@@ -9,8 +9,34 @@ STEP ─► gmsh 표면 삼각형 메시 ─► 유동 해석 ─► 표면마�
                                  초·극초음속: 수정 Newton법
 ```
 
+## GUI (권장)
+
+```bash
+pip install -r requirements.txt        # PySide6 포함
+python aero_gui.py                      # Windows: aero_gui.pyw 더블클릭
+```
+
+![GUI — 결과](docs/gui_result.png)
+
+1. **① 형상** — [찾기…] 로 STEP 파일 선택, 단위(mm 등)와 메시 크기 지정
+2. **② 공력 조건** — 마하수 또는 속도, 고도, 받음각·옆미끄럼각, 받음각 스윕. 아래에 자유류 상태(q, Re/m, 해석 방법)가 바로 계산되어 표시됩니다
+3. **③ 기준값** — 기준 면적·시위·스팬·모멘트 기준점 (자동 또는 [메시에서 추정값 채우기])
+4. **④ 해석 설정** — 해석 방법, 양력(Kutta)/후류, 압축성 보정, 표면마찰·천이
+5. **⑤ 관심 영역** — [추가] 로 ROI 를 만들고 상자/구/원기둥/STEP 면 번호로 지정. ROI 마다 국부 메시 크기,
+   윗면만 고르는 법선 필터, 단면 Cp·하중 분포 그림을 켤 수 있습니다
+6. **[메시 미리보기] (F5)** — 메시와 ROI 를 3D(마우스로 회전)·위·아래 모습으로 확인. '보기: STEP 면 번호' 로 면 번호 확인
+7. **[해석 실행] (F9)** — 진행률·실행 기록이 아래에 표시되고, 끝나면 오른쪽에 그림 탭(확대·이동·저장 가능)과
+   **계수 표**(영역별 CL, CD, Cm, 힘 …; [표 복사] → 엑셀 붙여넣기)가 열립니다.
+   계수 표에서 다른 받음각을 고르고 [이 받음각으로 그림 다시 그리기] 를 누르면 그 받음각의 그림으로 바뀝니다
+8. [저장] 으로 입력을 YAML 로 저장 → 나중에 [열기] 또는 명령행 `run_aero.py` 로 같은 해석을 재현
+
+| 메시 / ROI 미리보기 | 계수 표 |
+|---|---|
+| ![ROI](docs/gui_roi.png) | ![표](docs/gui_table.png) |
+
 ```
 aero_analysis/
+├─ aero_gui.py              GUI 실행기 (aero_gui.pyw: Windows 콘솔 없이 실행)
 ├─ run_aero.py              실행기 (명령행)
 ├─ colab_aero.ipynb         Google Colab용 노트북
 ├─ aero/
@@ -24,6 +50,7 @@ aero_analysis/
 │  ├─ roi.py                관심 영역 선택 (box / sphere / cylinder / faces / all)
 │  ├─ loads.py              힘·모멘트 적분, 계수, 단면 Cp, 축방향 하중 분포
 │  ├─ plots.py              matplotlib 출력
+│  ├─ gui.py                Qt GUI (입력 탭, 메시·ROI 미리보기, 결과 그림·계수 표)
 │  └─ facelist.py           STEP 면 번호 확인 (--list-faces)
 ├─ examples/
 │  ├─ make_example_step.py  예제 STEP 생성 (날개-동체, 직사각형 날개, 구)
@@ -36,13 +63,14 @@ aero_analysis/
 ## 설치
 
 ```bash
-pip install -r requirements.txt          # numpy scipy matplotlib gmsh pyyaml numba
+pip install -r requirements.txt          # numpy scipy matplotlib gmsh pyyaml numba PySide6
 ```
 
 - Linux에서 `import gmsh` 가 `libGLU.so.1` 오류를 내면: `apt-get install -y libglu1-mesa libxcursor1 libxft2 libxinerama1`
 - `numba` 는 선택입니다. 있으면 영향계수 행렬 계산이 약 20배 빨라집니다.
+- `PySide6` 는 GUI 에만 필요합니다. Linux 에서 `libEGL.so.1` 오류가 나면 `apt-get install -y libegl1 libxkbcommon0`.
 
-## 사용법
+## 명령행 사용법
 
 ```bash
 cd aero_analysis

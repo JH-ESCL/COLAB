@@ -37,13 +37,33 @@ class Results:
         self.primary = None
 
 
-def run_analysis(cfg, log=print, make_plots=True):
+class Cancelled(Exception):
+    """GUI 에서 '중지'를 누르면 발생."""
+
+
+def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, cancel=None):
+    """해석 실행.
+
+    mesh     : 이미 만든 SurfaceMesh (GUI 미리보기 메시 재사용). None 이면 STEP 에서 생성
+    progress : progress(0~1, 설명) 콜백
+    cancel   : cancel() 이 True 를 돌려주면 단계 사이에서 Cancelled 예외로 중단
+    """
     t0 = time.time()
     out_dir = cfg["output"]["dir"]
     os.makedirs(out_dir, exist_ok=True)
 
+    def step(frac, msg):
+        if cancel is not None and cancel():
+            raise Cancelled("사용자가 해석을 중지했습니다.")
+        if progress is not None:
+            progress(frac, msg)
+
+    step(0.0, "STEP 읽기·메시 생성")
     log(f"[1/4] STEP 읽기·메시 생성: {cfg['geometry']['step_file']}")
-    mesh = load_step(cfg["geometry"], log, refine=cfg["roi"])
+    if mesh is None:
+        mesh = load_step(cfg["geometry"], log, refine=cfg["roi"])
+    else:
+        log("  (미리 만든 메시 사용)")
     log("  " + mesh.summary())
     if mesh.open_edges:
         log(f"  [주의] 열린 모서리 {mesh.open_edges}개: 닫힌 솔리드가 아니면 패널법 결과가 부정확합니다."
@@ -72,9 +92,11 @@ def run_analysis(cfg, log=print, make_plots=True):
 
     log(f"[2/4] 유동 해석: {'소스-더블릿 패널법' if method == 'panel' else '수정 Newton법'}, "
         f"받음각 {alphas} deg, 옆미끄럼각 {beta} deg")
+    step(0.15, "영향계수 행렬 계산")
     solver = panel.PanelSolver(mesh, cfg, log) if method == "panel" else None
     a_cfg = cfg["analysis"]
-    for a in alphas:
+    for ia, a in enumerate(alphas):
+        step(0.3 + 0.55 * ia / len(alphas), f"유동 해석 α = {a:g}°")
         vhat = freestream_dir(a, beta)
         if method == "panel":
             V, cp0, _ = solver.solve(vhat)
@@ -118,12 +140,16 @@ def run_analysis(cfg, log=print, make_plots=True):
             log(f"  [주의] 최소 Cp {res.primary['cp'].min():.2f} < 임계 Cp* {cpc:.2f}: "
                 "국부 초음속 영역이 있어 아음속 패널법 가정이 깨집니다.")
 
+    step(0.88, "결과 저장")
     log("[3/4] 결과 파일 저장")
     _write_outputs(res, out_dir, log)
     if make_plots:
+        step(0.92, "그림 출력")
         log("[4/4] matplotlib 그림 출력")
         from . import plots
         plots.make_all(res, log)
+    if progress is not None:
+        progress(1.0, "완료")
     log(f"완료 ({time.time() - t0:.1f} s) → {out_dir}")
     return res
 

@@ -10,10 +10,15 @@
 그림 안의 글자는 영문입니다(한글 글꼴이 없는 환경에서도 깨지지 않도록).
 """
 import os
+import sys
 
 import matplotlib
 
-if not os.environ.get("DISPLAY") and matplotlib.get_backend().lower() not in ("module://matplotlib_inline.backend_inline", "nbagg", "widget"):
+# 화면이 없는 Linux(서버, CI)에서는 파일 저장용 Agg 백엔드 사용
+if (sys.platform.startswith("linux") and not os.environ.get("DISPLAY")
+        and not os.environ.get("WAYLAND_DISPLAY")
+        and "inline" not in matplotlib.get_backend().lower()
+        and matplotlib.get_backend().lower() not in ("nbagg", "widget", "ipympl")):
     matplotlib.use("Agg")
 import matplotlib.pyplot as plt                       # noqa: E402
 import numpy as np                                    # noqa: E402
@@ -122,9 +127,15 @@ def _title(res, case):
 
 
 def _save(fig, res, name, log):
-    p = os.path.join(res.cfg["output"]["dir"], name)
-    fig.savefig(p, dpi=res.cfg["output"]["dpi"], bbox_inches="tight")
-    log(f"  {name}")
+    """그림을 파일로 저장하고 res.figures 에 모아 둡니다 (GUI 에서 다시 띄움)."""
+    if res.cfg["output"].get("save_figures", True):
+        os.makedirs(res.cfg["output"]["dir"], exist_ok=True)
+        p = os.path.join(res.cfg["output"]["dir"], name)
+        fig.savefig(p, dpi=res.cfg["output"]["dpi"], bbox_inches="tight")
+        log(f"  {name}")
+    if not hasattr(res, "figures"):
+        res.figures = {}
+    res.figures[name] = fig
     if not res.cfg["output"]["show"]:
         plt.close(fig)
 
@@ -446,6 +457,8 @@ def plot_sweep(res, log):
 
 
 def make_all(res, log=print):
+    """설정된 그림을 모두 만들고 {파일 이름: Figure} 를 돌려줍니다."""
+    res.figures = {}
     _style()
     _cjk_font(list(res.masks.keys()), log)
     p = res.cfg["output"]["plots"]
@@ -469,3 +482,4 @@ def make_all(res, log=print):
         plot_surface(res, log, "cf")
     if res.cfg["output"]["show"]:
         plt.show()
+    return res.figures

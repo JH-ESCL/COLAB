@@ -63,6 +63,7 @@ DEFAULTS = {
         "sections": [],
         "distribution": [],
         "save_panels_csv": True,
+        "save_figures": True,       # 그림을 PNG 로 저장
     },
 }
 
@@ -96,9 +97,9 @@ def load_config(path_or_dict):
     if step is None:
         raise ValueError("geometry.step_file 을 지정하세요.")
     if not os.path.isabs(step):
-        cfg["geometry"]["step_file"] = os.path.join(base_dir, step)
+        cfg["geometry"]["step_file"] = os.path.normpath(os.path.join(base_dir, step))
     if not os.path.isabs(cfg["output"]["dir"]):
-        cfg["output"]["dir"] = os.path.join(base_dir, cfg["output"]["dir"])
+        cfg["output"]["dir"] = os.path.normpath(os.path.join(base_dir, cfg["output"]["dir"]))
     f = cfg["flow"]
     if (f["mach"] is None) == (f["velocity"] is None):
         raise ValueError("flow.mach 와 flow.velocity 중 정확히 하나를 지정하세요.")
