@@ -1,0 +1,61 @@
+# 슬라이더-크랭크 기구 (Adams 기본 예제와 같은 구성)
+#  - STEP 하나에 솔리드 4개: 1 바닥판(ground), 2 크랭크(r=50), 3 커넥팅로드(l=150), 4 슬라이더
+#  - 크랭크를 120 rpm(720 deg/s)으로 구동 → 슬라이더 운동, 조인트 반력, 구동 토크 계산
+#  - 볼륨 번호 확인: dynfem inspect slider_crank.step --mbd
+model:
+  name: slider_crank
+  units: {length: mm, angle: deg}       # Adams 기본 단위계 (mm, kg, N, s, deg)
+  gravity: [0, 0, -9806.65]             # mm/s^2
+
+geometry:
+  step_file: slider_crank.step
+
+ground:
+  volumes: [1]                          # 바닥판은 고정 (표시용)
+
+parts:
+  - {name: crank,  volumes: [2], material: steel}
+  - {name: rod,    volumes: [3], material: steel}
+  - {name: slider, volumes: [4], material: steel}
+
+joints:
+  - {name: crank_pin,   type: revolute,      i: crank,  j: ground, location: [0, 0, 4],       axis: [0, 0, 1]}
+  - {name: crank_rod,   type: revolute,      i: rod,    j: crank,  location: [0, 50, 8],      axis: [0, 0, 1]}
+  - {name: rod_slider,  type: revolute,      i: slider, j: rod,    location: [141.42136, 0, 14], axis: [0, 0, 1]}
+  - {name: slider_rail, type: translational, i: slider, j: ground, location: [141.42136, 0, 24], axis: [1, 0, 0]}
+
+motions:
+  - name: drive
+    joint: crank_pin
+    type: rotation
+    function: "720d*time"               # 각도 [rad] 식, d = 도 (Adams 와 동일)
+
+forces:
+  - name: return_spring                 # 슬라이더 복귀 스프링 (바닥판 끝단에 연결)
+    type: spring
+    i: slider
+    j: ground
+    i_point: [161.42136, 0, 24]
+    j_point: [250, 0, 24]
+    k: 2.0                               # N/mm
+    c: 0.01                              # N*s/mm
+    free_length: 120                     # mm  → 항상 압축(밀어냄)
+  - name: gas_load                      # t=0~0.25 s (크랭크 각 90°→270°) 동안 슬라이더를 -x 로 미는 하중, 최대 300 N @ t=0.125 s (가스압 모사)
+    type: force
+    part: slider
+    point: [141.42136, 0, 24]
+    function: ["-300*HAVSIN(time,0,0,0.125,1)*HAVSIN(time,0.125,1,0.25,0)", "0", "0"]
+    frame: ground
+
+markers:
+  - {name: crank_pin_pt, part: rod,  point: [0, 50, 8]}
+  - {name: rod_mid,      part: rod,  point: [70.71, 25, 11]}
+
+analysis:
+  dynamic:
+    end_time: 1.0                        # 2 회전
+    steps: 400
+    integrator: LSODA
+
+output:
+  dir: results

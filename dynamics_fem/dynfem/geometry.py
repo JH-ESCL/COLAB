@@ -27,8 +27,8 @@ def gmsh_session(verbose: bool = False):
         gmsh.finalize()
 
 
-def load_step(gmsh, step_path: str):
-    """Import a STEP file and make multi-body models conformal (bonded interfaces)."""
+def load_step(gmsh, step_path: str, fragment: bool = True):
+    """Import a STEP file; with `fragment`, multi-body models are made conformal (bonded interfaces)."""
     if not os.path.isfile(step_path):
         raise FileNotFoundError(f"STEP 파일을 찾을 수 없습니다: {step_path}")
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
@@ -38,7 +38,7 @@ def load_step(gmsh, step_path: str):
     vols = gmsh.model.getEntities(3)
     if not vols:
         raise ValueError("STEP 파일에 솔리드(볼륨)가 없습니다. 닫힌 솔리드 형상이 필요합니다.")
-    if len(vols) > 1:
+    if len(vols) > 1 and fragment:
         # glue touching bodies together so they share nodes on contact faces
         gmsh.model.occ.fragment(vols[:1], vols[1:])
         gmsh.model.occ.removeAllDuplicates()
@@ -181,10 +181,10 @@ def build_mesh(step_path: str, size: float | None, order: int = 2, min_size: flo
     return mesh
 
 
-def inspect_step(step_path: str, verbose: bool = False, with_surface_mesh: bool = False):
+def inspect_step(step_path: str, verbose: bool = False, with_surface_mesh: bool = False, fragment: bool = True):
     """Geometry info; optionally a coarse surface triangulation per face for plotting."""
     with gmsh_session(verbose) as gmsh:
-        load_step(gmsh, step_path)
+        load_step(gmsh, step_path, fragment=fragment)
         surfs, vols = geometry_info(gmsh)
         tri = None
         if with_surface_mesh:
