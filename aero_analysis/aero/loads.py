@@ -54,10 +54,15 @@ def coefficients(mesh, mask, Fp, Ff, ref, q, alpha, vhat):
 def default_reference(mesh, ref):
     lo, hi = mesh.bbox
     ref = dict(ref)
-    if ref["area"] is None:
+    if ref["area"] is None or ref["area"] == "planform":
         # 위에서 본 투영 면적 (z-법선 성분이 + 인 패널)
         nz = mesh.normal[:, 2]
         ref["area"] = float((mesh.area * np.clip(nz, 0, None)).sum())
+    elif ref["area"] == "frontal":
+        # 정면(자유류 쪽 -x 방향)에서 본 투영 면적 — 자동차 항력계수 기준
+        ref["area"] = float((mesh.area * np.clip(-mesh.normal[:, 0], 0, None)).sum())
+    else:
+        ref["area"] = float(ref["area"])
     if ref["chord"] is None:
         ref["chord"] = float(hi[0] - lo[0])
     if ref["span"] is None:

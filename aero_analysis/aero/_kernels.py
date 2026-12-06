@@ -65,18 +65,20 @@ if HAVE_NUMBA:
             Bn[i, 2] = b2
 
 
-def surface_matrices(points, verts, normals, influence_fn, chunks_fn):
-    """A (m,N) 입체각 행렬(대각 = -2π), Bn = S @ normals (m,3)."""
+def surface_matrices(points, verts, normals, influence_fn, chunks_fn, self_diag=None):
+    """A (m,N) 입체각 행렬(self_diag 면 대각 = -2π), Bn = S @ normals (m,3)."""
     m, N = len(points), len(verts)
+    if self_diag is None:
+        self_diag = m == N
     A = np.empty((m, N))
     Bn = np.zeros((m, 3))
     if HAVE_NUMBA:
         _matrix_nb(np.ascontiguousarray(points), np.ascontiguousarray(verts),
-                   np.ascontiguousarray(normals), A, Bn, m == N)
+                   np.ascontiguousarray(normals), A, Bn, bool(self_diag))
         return A, Bn
     for sl in chunks_fn(m, N):
         om, S = influence_fn(points[sl], verts, normals)
-        if m == N:
+        if self_diag:
             idx = np.arange(sl.start, sl.stop)
             om[idx - sl.start, idx] = -2.0 * np.pi
         A[sl] = om

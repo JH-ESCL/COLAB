@@ -39,6 +39,7 @@ METHODS = [("auto", "자동 (마하수로 선택)"), ("panel", "패널법 (아�
 COMPRESS = [("karman-tsien", "Karman-Tsien"), ("prandtl-glauert", "Prandtl-Glauert"), ("none", "보정 안 함")]
 WAKE_DIR = [("body", "기체 x축 방향 (권장)"), ("freestream", "자유류 방향")]
 JUNCTION = [("trim", "접합부 뒷전 제외 (권장)"), ("none", "처리 안 함")]
+AREA_KIND = [("planform", "위 투영 (항공기)"), ("frontal", "정면 투영 (자동차)")]
 SHADOW = [("zero", "0 (고전 Newton)"), ("vacuum", "-1/M² (진공 근사)")]
 PLOTS = [("surface", "전체 Cp"), ("roi", "ROI 확대"), ("sections", "단면 Cp"), ("loads", "영역별 하중"),
          ("distribution", "하중 분포"), ("sweep", "받음각 스윕"), ("cf", "전체 표면마찰")]
@@ -470,13 +471,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.s_chord = num(0.28, 1e-9, 1e9, 5, suffix="m")
         self.s_span = num(1.8, 1e-9, 1e9, 5, suffix="m")
         self.v_mc = Vec3((0.777, 0, -0.02))
+        self.c_area = combo(AREA_KIND, "자동일 때 기준 면적: 위에서 본 투영(날개) 또는 정면 투영(자동차 CD)")
         rows = []
         for key, w, lab in (("area", self.s_area, "기준 면적 S"), ("chord", self.s_chord, "기준 시위 c (Cm)"),
                             ("span", self.s_span, "기준 스팬 b (Cl, Cn)"), ("moment_center", self.v_mc, "모멘트 기준점")):
-            k = check("자동", False, "메시에서 추정 (S: 위에서 본 투영 면적, c: x 길이, b: y 폭, 기준점: 형상 중심)")
+            k = check("자동", False, "메시에서 추정 (S: 투영 면적, c: x 길이, b: y 폭, 기준점: 형상 중심)")
             k.toggled.connect(lambda on, w=w: w.setEnabled(not on))
             self.k_ref[key] = k
-            if key == "moment_center":
+            if key == "area":
+                k.toggled.connect(self.c_area.setEnabled)
+                self.c_area.setEnabled(False)
+                rows.append((lab, hrow(w, k, self.c_area)))
+            elif key == "moment_center":
                 rows += [(lab, w), ("", k)]
             else:
                 rows.append((lab, hrow(w, k)))
@@ -499,12 +505,31 @@ class MainWindow(QtWidgets.QMainWindow):
         self.k_turb = check("완전 난류", False)
         self.k_turb.toggled.connect(lambda on: self.s_tr.setEnabled(not on))
         self.c_shadow = combo(SHADOW)
+        self.k_ground = check("지면 효과 (움직이는 지면, 영상법)", False,
+                              "지면 아래에 거울상 물체를 두어 지면을 표현합니다. 받음각 0° 에서만 가능합니다.")
+        self.s_gz = num(0.0, -1e6, 1e6, 4, 0.01, "m", "지면 높이 z (형상은 이보다 위에 있어야 함)")
+        self.k_ground.toggled.connect(self.s_gz.setEnabled)
+        self.s_gz.setEnabled(False)
+        self.k_base = check("경험적 후면(base) 압력", False,
+                            "퍼텐셜 유동은 박리를 계산하지 못하므로, 뒤를 향한 면에 박리 후류 압력을 직접 줍니다.")
+        self.s_bcp = num(-0.2, -2.0, 1.0, 3, 0.05, tip="후면 Cp (자동차 보통 -0.1 ~ -0.3)")
+        self.s_bang = num(30, 0, 89, 1, 5, "°", "법선이 자유류 방향과 이 각도 안에 있는 패널을 후면으로 봄")
+        for w in (self.s_bcp, self.s_bang):
+            self.k_base.toggled.connect(w.setEnabled)
+            w.setEnabled(False)
+        b_car = QtWidgets.QPushButton("자동차 설정 적용")
+        b_car.setToolTip("패널법, 양력(후류) 끔, 지면 효과 켬, 후면 압력 켬, 정면 투영 기준 면적, 받음각 0°, 완전 난류에 가깝게")
+        b_car.clicked.connect(self.preset_car)
         return form_page(
             group("방법", [("해석 방법", self.c_method)],
                   "자동: M < 0.85 패널법, M ≥ 1.2 수정 Newton법. 천음속은 두 방법 모두 정확하지 않습니다."),
             group("패널법", [self.k_lift, ("뒷전 판정 각", self.s_te), ("후류 길이", self.s_wake),
                            ("후류 방향", self.c_wake), ("날개-동체 접합부", self.c_junc), ("압축성 보정", self.c_comp)]),
             group("점성", [self.k_visc, ("천이 Re_x", self.s_tr), self.k_turb]),
+            group("지면·박리 (자동차 등)", [self.k_ground, ("지면 z", self.s_gz), self.k_base,
+                                        ("후면 Cp", self.s_bcp), ("후면 판정 각", self.s_bang), b_car],
+                  "날개가 아닌 물체(자동차, 건물 등)도 닫힌 솔리드면 해석됩니다. 퍼텐셜 유동은 박리를 예측하지 "
+                  "못하므로 뭉툭한 뒷면의 압력항력은 '후면 압력' 모델(경험값)에 따라 달라집니다."),
             group("수정 Newton법", [("그늘면 Cp", self.c_shadow)]))
 
     # ------------------------------------------------------------ ROI 탭
@@ -680,6 +705,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ref = {k: (None if self.k_ref[k].isChecked() else v) for k, v in
                (("area", self.s_area.value()), ("chord", self.s_chord.value()), ("span", self.s_span.value()),
                 ("moment_center", self.v_mc.value()))}
+        if ref["area"] is None and self.c_area.currentData() == "frontal":
+            ref["area"] = "frontal"
         return {
             "geometry": {"step_file": self.e_step.text().strip() or None, "unit_scale": self.s_scale.value(),
                          "fuse": self.k_fuse.isChecked(), "heal": self.k_heal.isChecked(),
@@ -695,6 +722,9 @@ class MainWindow(QtWidgets.QMainWindow):
                          "compressibility": self.c_comp.currentData(), "viscous": self.k_visc.isChecked(),
                          "transition_re": 0.0 if self.k_turb.isChecked() else self.s_tr.value(),
                          "newtonian_shadow": self.c_shadow.currentData(),
+                         "ground": {"enabled": self.k_ground.isChecked(), "z": self.s_gz.value()},
+                         "base_pressure": {"enabled": self.k_base.isChecked(), "cp": self.s_bcp.value(),
+                                           "max_angle_deg": self.s_bang.value()},
                          "te_region": self._te_region},
             "roi": rois,
             "output": {"dir": self.e_out.text().strip() or "results", "dpi": self.i_dpi.value(), "show": False,
@@ -762,9 +792,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.s_a1.setValue(sw[-1])
             self.s_da.setValue(np.diff(sw).min() if len(sw) > 1 else 1.0)
 
+        area = r["area"]
+        set_combo(self.c_area, area if area in ("planform", "frontal") else "planform")
         for key, w in (("area", self.s_area), ("chord", self.s_chord), ("span", self.s_span)):
-            self.k_ref[key].setChecked(r[key] is None)
-            if r[key] is not None:
+            auto = r[key] is None or isinstance(r[key], str)
+            self.k_ref[key].setChecked(auto)
+            if not auto:
                 w.setValue(float(r[key]))
         self.k_ref["moment_center"].setChecked(r["moment_center"] is None)
         if r["moment_center"] is not None:
@@ -782,6 +815,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if float(a["transition_re"]) > 0:
             self.s_tr.setValue(float(a["transition_re"]))
         set_combo(self.c_shadow, a["newtonian_shadow"])
+        gr, bp = a.get("ground") or {}, a.get("base_pressure") or {}
+        self.k_ground.setChecked(bool(gr.get("enabled")))
+        self.s_gz.setValue(float(gr.get("z", 0.0)))
+        self.k_base.setChecked(bool(bp.get("enabled")))
+        self.s_bcp.setValue(float(bp.get("cp", -0.2)))
+        self.s_bang.setValue(float(bp.get("max_angle_deg", 30.0)))
 
         self.rois = []
         for roi in cfg["roi"]:
@@ -1115,12 +1154,29 @@ class MainWindow(QtWidgets.QMainWindow):
             f"<br>패널법 메모리 ≈ {16 * m.n ** 2 / 2**30:.2f} GB" + warn)
         self.l_mesh.setTextFormat(Qt.TextFormat.RichText)
 
+    def preset_car(self):
+        """자동차(지면 위 뭉툭한 물체) 해석에 맞는 설정."""
+        set_combo(self.c_method, "panel")
+        self.k_lift.setChecked(False)
+        self.k_ground.setChecked(True)
+        self.k_base.setChecked(True)
+        self.k_visc.setChecked(True)
+        self.k_turb.setChecked(False)
+        self.s_tr.setValue(1e5)
+        self.s_alpha.setValue(0.0)
+        self.k_sweep.setChecked(False)
+        self.k_ref["area"].setChecked(True)
+        set_combo(self.c_area, "frontal")
+        self.log("자동차 설정 적용: 패널법, 후류 없음, 지면 효과(z = %g m), 후면 Cp = %g, 정면 투영 기준 면적, α = 0°"
+                 % (self.s_gz.value(), self.s_bcp.value()))
+
     def fill_reference(self):
         if self.mesh is None:
             QtWidgets.QMessageBox.information(self, "메시 필요", "먼저 [메시 미리보기] 로 형상을 읽어 주세요.")
             return
         from .loads import default_reference
-        ref = default_reference(self.mesh, {"area": None, "chord": None, "span": None, "moment_center": None})
+        ref = default_reference(self.mesh, {"area": self.c_area.currentData(), "chord": None, "span": None,
+                                            "moment_center": None})
         self.s_area.setValue(ref["area"])
         self.s_chord.setValue(ref["chord"])
         self.s_span.setValue(ref["span"])

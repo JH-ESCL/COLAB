@@ -1,0 +1,49 @@
+# Ahmed body (경사 25°) — 자동차 공력 표준 단순 형상. STEP 단위 mm, 지면 z = 0
+# 풍동 시험(Ahmed et al. 1984, Re_L ≈ 4.3e6): CD ≈ 0.285 (정면 면적 기준)
+# 좌표계: x 앞→뒤(하류), y 오른쪽, z 위
+geometry:
+  step_file: ahmed_25.step        # python examples/make_car_step.py 로 생성
+  unit_scale: 0.001               # mm → m
+  mesh:
+    size_min: 0.004
+    size_max: 0.03
+    curvature_points: 16
+    max_panels: 7000
+
+flow:
+  velocity: 40.0                  # [m/s]
+  altitude: 0.0
+  alpha: 0.0                      # 지면 효과는 α = 0 에서만
+
+reference:
+  area: frontal                   # 정면 투영 면적 (자동차 CD 기준)
+  moment_center: [0.522, 0.0, 0.0]   # 휠베이스 중앙, 지면 높이
+
+analysis:
+  method: panel
+  lifting: false                  # 날개가 아니므로 Kutta/후류 없음
+  viscous: true
+  transition_re: 1.0e+5           # 자동차: 앞쪽에서 바로 난류
+  ground:
+    enabled: true                 # 움직이는 지면(영상법)
+    z: 0.0
+  base_pressure:                  # 퍼텐셜 유동은 박리를 못 봄 → 뒷면에 경험적 후류 압력
+    enabled: true
+    cp: -0.2
+    max_angle_deg: 30
+
+roi:
+  - {name: front,     type: box, min: [-0.01, -0.3, 0.0], max: [0.12, 0.3, 0.4]}
+  - {name: roof,      type: box, min: [0.12, -0.3, 0.30], max: [0.84, 0.3, 0.4], normal: [0, 0, 1], normal_min_dot: 0.7}
+  - {name: slant,     type: box, min: [0.84, -0.3, 0.2],  max: [1.05, 0.3, 0.4], normal: [0.42, 0, 0.9], normal_min_dot: 0.95}
+  - {name: base,      type: all, normal: [1, 0, 0], normal_min_dot: 0.9}
+  - {name: underbody, type: all, normal: [0, 0, -1], normal_min_dot: 0.9}
+  - {name: body,      type: all}
+
+output:
+  dir: results/ahmed_body
+  plots: [surface, roi, sections, loads, distribution, cf]
+  sections:
+    - {roi: body, axis: y, positions: [0.0, 0.15]}   # 중심 단면, 옆면 가까이
+  distribution:
+    - {roi: body, axis: x, bins: 30}

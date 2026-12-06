@@ -5,6 +5,8 @@
 3. 구 주위 퍼텐셜 유동: Cp = 1 - 9/4 sin²θ, 합력 0 (달랑베르)
 4. NACA0012 직사각형 날개 AR=6, α=5°: 양력선/양력면 이론 CL ≈ 0.37~0.40
 5. M=8 구, 수정 Newton법: CD = Cp_max / 2
+6. 지면 효과(영상법) = 거울상 구 2개를 직접 푼 결과
+7. Ahmed body (경사 25°, 지면·후면 압력 모델): 풍동 CD ≈ 0.285 근처
 """
 import os
 import sys
@@ -94,6 +96,51 @@ def test_newtonian_sphere():
     CD = (-(cp[:, None] * m.normal * m.area[:, None]).sum(0))[0] / (np.pi * 0.25)
     print(f"Newtonian sphere M=8: CD={CD:.4f} (theory {cpm / 2:.4f})")
     assert abs(CD - cpm / 2) < 0.01 * cpm / 2
+
+
+def _sphere_step(path, centers, r=0.5):
+    import gmsh
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.model.add("s")
+    for c in centers:
+        gmsh.model.occ.addSphere(*c, r)
+    gmsh.model.occ.synchronize()
+    gmsh.write(path)
+    gmsh.finalize()
+
+
+def test_ground_image():
+    """지면(z=0) 위 구 = 자유 공간의 거울상 구 2개 (같은 힘, 같은 Cp)."""
+    import tempfile
+    d = tempfile.mkdtemp()
+    one, two = os.path.join(d, "one.step"), os.path.join(d, "two.step")
+    _sphere_step(one, [(0, 0, 0.75)])
+    _sphere_step(two, [(0, 0, 0.75), (0, 0, -0.75)])
+    F = []
+    for step, ground in ((one, True), (two, False)):
+        cfg = load_config({"geometry": {"step_file": step, "fuse": False,
+                                        "mesh": {"size_max": 0.08, "curvature_points": 0, "max_panels": 4000}},
+                           "flow": {"mach": 1e-4}, "analysis": {"ground": {"enabled": ground, "z": 0.0}}})
+        m = load_step(cfg["geometry"], QUIET)
+        _, cp, _ = PanelSolver(m, cfg, QUIET).solve(np.array([1.0, 0, 0]))
+        up = m.centroid[:, 2] > 0
+        F.append(-(cp[up, None] * m.normal[up] * m.area[up, None]).sum(0) / (np.pi * 0.25))
+    print(f"ground image: CZ={F[0][2]:.4f}, mirror pair CZ={F[1][2]:.4f}, CX={F[0][0]:.4f}")
+    assert F[0][2] < -0.05                          # 지면 쪽으로 끌림
+    assert abs(F[0][2] - F[1][2]) < 0.05 * abs(F[1][2])
+    assert abs(F[0][0]) < 0.01
+
+
+def test_ahmed_body():
+    from aero.solver import run_analysis
+    import tempfile
+    cfg = load_config(os.path.join(EX, "ahmed_body.yaml"))
+    cfg["output"].update(dir=tempfile.mkdtemp(), save_figures=False, save_panels_csv=False)
+    res = run_analysis(cfg, QUIET, make_plots=False)
+    CD = res.cases[0]["coef"]["total"]["CD"]
+    print(f"Ahmed body 25°: CD={CD:.3f} (wind tunnel ~0.285)")
+    assert 0.24 < CD < 0.36
 
 
 if __name__ == "__main__":

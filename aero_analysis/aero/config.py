@@ -34,7 +34,7 @@ DEFAULTS = {
         "alpha_sweep": None,        # [deg] 리스트 → 받음각 스윕
     },
     "reference": {
-        "area": None,               # [m^2] 미지정 시 형상 평면 투영 면적
+        "area": None,               # [m^2] 숫자 | planform(위 투영, 미지정 기본) | frontal(정면 투영)
         "chord": None,              # [m]   미지정 시 x 방향 길이
         "span": None,               # [m]   미지정 시 y 방향 폭
         "moment_center": None,      # [m]   미지정 시 형상 중심
@@ -53,6 +53,10 @@ DEFAULTS = {
         "viscous": True,            # 평판 마찰 상관식으로 표면마찰 추가
         "transition_re": 5.0e5,     # 천이 Re_x (0 → 완전 난류)
         "gradient_max_angle_deg": 75.0,
+        # 지면 효과 (자동차 등): 영상법, 움직이는 지면. α = 0 에서만
+        "ground": {"enabled": False, "z": 0.0},
+        # 경험적 후면(base) 압력: 뒤를 향한 면에 박리 후류 압력을 지정 (퍼텐셜 유동은 박리를 못 봄)
+        "base_pressure": {"enabled": False, "cp": -0.2, "max_angle_deg": 30.0},
     },
     "roi": [],
     "output": {
