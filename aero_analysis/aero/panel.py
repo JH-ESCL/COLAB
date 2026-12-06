@@ -54,7 +54,7 @@ def _chunks(m, N, budget=2.0e6):
 def find_trailing_edges(mesh, cfg):
     """날카로운 모서리 중 하류를 향한 것을 뒷전으로 고릅니다 (기체 x축 = 하류)."""
     a = cfg["analysis"]
-    if not a["lifting"]:
+    if not a["lifting"] or (isinstance(a["lifting"], str) and a["lifting"].lower() not in ("auto", "true")):
         return np.zeros((0, 2), np.int64), np.zeros((0, 2), np.int64)
     t1, t2 = mesh.edge_tris[:, 0], mesh.edge_tris[:, 1]
     n1, n2 = mesh.normal[t1], mesh.normal[t2]
@@ -192,7 +192,7 @@ class PanelSolver:
         log(f"  영향계수 행렬 계산 ({N}×{N}, {'numba' if HAVE_NUMBA else 'numpy'}, "
             f"메모리 ~{8 * N * N / 2**20:.0f} MB) ...")
         A, Bn = surface_matrices(mesh.centroid, mesh.verts, mesh.normal, influence, _chunks)
-        self.ground = ground_z(cfg)
+        self.ground = ground_z(cfg, mesh)
         if self.ground is not None:
             # 지면 = 거울면 (영상법, 지면이 자유류와 같은 속도로 움직이는 조건)
             log(f"  지면 효과: z = {self.ground:g} m 에 거울상 물체 추가")
@@ -323,10 +323,22 @@ def trefftz(mesh, A3, B3, tris, mu, vhat, wdir=None):
     return float(Di), float(L)
 
 
-def ground_z(cfg):
-    """analysis.ground 설정 → 지면 z [m] 또는 None."""
+def ground_z(cfg, mesh=None):
+    """analysis.ground 설정 → 지면 z [m] 또는 None.  z: auto 이면 형상 최저점 바로 아래."""
     g = cfg["analysis"].get("ground") or {}
-    return float(g.get("z", 0.0)) if g.get("enabled") else None
+    if not g.get("enabled"):
+        return None
+    z = g.get("z", "auto")
+    if isinstance(z, str) and z.lower() == "contact":
+        if mesh is None:
+            raise ValueError("ground.z = contact 는 메시가 있어야 정할 수 있습니다.")
+        return float(mesh.nodes[:, 2].min())
+    if isinstance(z, str) and z.lower() == "auto":
+        if mesh is None:
+            raise ValueError("ground.z = auto 는 메시가 있어야 정할 수 있습니다.")
+        from .auto import auto_ground_z
+        return auto_ground_z(mesh)
+    return float(z)
 
 
 def compressibility(cp0, M, gamma, mode):
