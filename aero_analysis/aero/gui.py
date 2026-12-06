@@ -25,7 +25,7 @@ from matplotlib.figure import Figure                                            
 import numpy as np                                                                       # noqa: E402
 
 from . import plots, roi as roi_mod                                                      # noqa: E402
-from .config import DEFAULTS, flow_state, load_config                                    # noqa: E402
+from .config import DEFAULTS, PRESETS, flow_state, load_config                                    # noqa: E402
 
 Signal = getattr(QtCore, "Signal", None) or getattr(QtCore, "pyqtSignal")
 Qt = QtCore.Qt
@@ -33,13 +33,32 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLE = os.path.join(HERE, "examples", "wing_body.yaml")
 
 UNITS = [("m", 1.0), ("mm", 0.001), ("cm", 0.01), ("inch", 0.0254), ("ft", 0.3048)]
+AXES = [("+x", "+x"), ("-x", "−x"), ("+y", "+y"), ("-y", "−y"), ("+z", "+z"), ("-z", "−z")]
+BODY_TYPES = [("auto", "자동 (형상을 보고 판단)"), ("aircraft", "항공기·날개·핀 달린 로켓"),
+              ("ground_vehicle", "자동차·기차 (지면 위)"), ("ground_mounted", "건물·구조물 (땅에 붙음)"),
+              ("bluff", "뭉툭한 물체 (공중: 구, 상자 …)"), ("streamlined", "유선형 물체 (비행선, 동체 …)")]
+TRI = [("auto", "자동"), ("on", "켬"), ("off", "끔")]
+GROUND_Z = [("auto", "자동 (형상 최저점 바로 아래)"), ("contact", "땅에 붙음 (바닥면 제거)"), ("value", "직접 입력")]
+FILE_FILTER = ("형상 파일 (*.step *.stp *.iges *.igs *.brep *.stl *.STEP *.STP *.IGES *.IGS *.STL);;"
+               "STEP (*.step *.stp *.STEP *.STP);;IGES (*.iges *.igs *.IGES *.IGS);;STL (*.stl *.STL);;모든 파일 (*)")
+
+
+def tri_value(key):
+    return {"auto": "auto", "on": True, "off": False}[key]
+
+
+def tri_key(v):
+    if isinstance(v, str):
+        return "auto" if v.lower() == "auto" else ("on" if v.lower() in ("true", "on", "yes") else "off")
+    return "on" if v else "off"
 ROI_TYPES = [("box", "상자 (box)"), ("sphere", "구 (sphere)"), ("cylinder", "원기둥 (cylinder)"),
              ("faces", "STEP 면 번호 (faces)"), ("all", "전체 (all)")]
 METHODS = [("auto", "자동 (마하수로 선택)"), ("panel", "패널법 (아음속)"), ("newtonian", "수정 Newton법 (초·극초음속)")]
 COMPRESS = [("karman-tsien", "Karman-Tsien"), ("prandtl-glauert", "Prandtl-Glauert"), ("none", "보정 안 함")]
 WAKE_DIR = [("body", "기체 x축 방향 (권장)"), ("freestream", "자유류 방향")]
 JUNCTION = [("trim", "접합부 뒷전 제외 (권장)"), ("none", "처리 안 함")]
-AREA_KIND = [("planform", "위 투영 (항공기)"), ("frontal", "정면 투영 (자동차)")]
+AREA_KIND = [("auto", "자동 (양력 해석이면 위, 아니면 정면)"), ("planform", "위 투영 (항공기)"),
+             ("frontal", "정면 투영 (자동차·물체)")]
 SHADOW = [("zero", "0 (고전 Newton)"), ("vacuum", "-1/M² (진공 근사)")]
 PLOTS = [("surface", "전체 Cp"), ("roi", "ROI 확대"), ("sections", "단면 Cp"), ("loads", "영역별 하중"),
          ("distribution", "하중 분포"), ("sweep", "받음각 스윕"), ("cf", "전체 표면마찰")]
@@ -363,16 +382,23 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _tab_geometry(self):
         self.e_step = QtWidgets.QLineEdit()
-        self.e_step.setPlaceholderText("STEP 파일 (.step / .stp)")
+        self.e_step.setPlaceholderText("형상 파일 (.step .stp .iges .igs .brep .stl)")
         b = QtWidgets.QPushButton("찾기…")
         b.clicked.connect(self.browse_step)
         self.c_unit = QtWidgets.QComboBox()
+        self.c_unit.addItem("자동 (파일 단위)", "auto")
+        self.c_unit.setToolTip("STEP·IGES 는 파일에 적힌 단위를 씁니다. STL 은 단위 정보가 없어 크기로 추정합니다.")
         for name, sc in UNITS:
             self.c_unit.addItem(name, sc)
         self.c_unit.addItem("사용자 지정", None)
         self.s_scale = num(1.0, 1e-9, 1e9, 6, tip="STEP 좌표 × 배율 = m")
         self.c_unit.currentIndexChanged.connect(self._unit_changed)
         self.k_fuse = check("여러 솔리드를 하나로 합치기", True, "날개·동체가 따로 된 STEP 이면 켜 두세요")
+        self.c_fwd = combo(AXES, "파일 좌표에서 '앞 → 뒤'(유동이 흘러가는 쪽) 방향 축")
+        self.c_up = combo(AXES, "파일 좌표에서 '위' 방향 축")
+        set_combo(self.c_up, "+z")
+        self.v_rot = Vec3((0, 0, 0), 2, "°", "형상 중심 기준 추가 회전 (x 롤, y 피치(+ 기수 들기), z 요)")
+        self.v_trans = Vec3((0, 0, 0), 4, "m", "평행 이동")
         self.k_heal = check("형상 치유 (열린 면·틈이 있을 때)", False)
         self.k_auto_size = check("요소 크기 자동", False, "형상 크기에서 자동으로 정합니다")
         self.s_smin = num(0.003, 1e-6, 1e6, 4, suffix="m")
@@ -389,10 +415,14 @@ class MainWindow(QtWidgets.QMainWindow):
         bm = QtWidgets.QPushButton("메시 미리보기 (F5)")
         bm.clicked.connect(self.preview_mesh)
         return form_page(
-            group("STEP 파일", [hrow(self.e_step, b, stretch=False),
+            group("형상 파일", [hrow(self.e_step, b, stretch=False),
                                ("단위", hrow(self.c_unit, "배율", self.s_scale)),
                                self.k_fuse, self.k_heal],
-                  "좌표계: x = 기수→꼬리(하류), y = 오른쪽 날개, z = 위. STEP 을 이 방향으로 맞춰 주세요."),
+                  "STEP, IGES, BREP (CAD) 또는 STL (삼각형 메시). 닫힌 솔리드면 어떤 형상이든 됩니다."),
+            group("형상 방향", [("앞→뒤 축", hrow(self.c_fwd, "위 축", self.c_up)), ("추가 회전", self.v_rot),
+                              ("이동", self.v_trans)],
+                  "해석 좌표: x = 앞→뒤(유동 방향), y = 오른쪽, z = 위. 파일이 y 가 위인 형상이면 '위 축'을 +y 로. "
+                  "[메시 미리보기] 로 방향을 확인하세요."),
             group("표면 메시", [self.k_auto_size, ("최소 크기", self.s_smin), ("최대 크기", self.s_smax),
                               ("곡률 분할 수", self.i_curv), ("최대 패널 수", self.i_maxp), self.l_mem],
                   "관심 영역만 촘촘하게 하려면 ⑤ 관심 영역에서 '국부 메시 크기'를 쓰세요."),
@@ -405,7 +435,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _unit_changed(self):
         sc = self.c_unit.currentData()
         self.s_scale.setEnabled(sc is None)
-        if sc is not None:
+        if isinstance(sc, float):
             self.s_scale.setValue(sc)
 
     def _tab_flow(self):
@@ -481,6 +511,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if key == "area":
                 k.toggled.connect(self.c_area.setEnabled)
                 self.c_area.setEnabled(False)
+                k.setChecked(True)
                 rows.append((lab, hrow(w, k, self.c_area)))
             elif key == "moment_center":
                 rows += [(lab, w), ("", k)]
@@ -493,8 +524,10 @@ class MainWindow(QtWidgets.QMainWindow):
                                "피치 기수 들림 +, 요 기수 오른쪽 +."))
 
     def _tab_analysis(self):
+        self.c_body = combo(BODY_TYPES, "고르면 아래 설정(양력, 지면, 후면 압력, 기준 면적 등)을 그 형상에 맞게 바꿉니다")
+        self.c_body.currentIndexChanged.connect(lambda: self.apply_body_type(self.c_body.currentData()))
         self.c_method = combo(METHODS)
-        self.k_lift = check("양력 계산 (뒷전 Kutta 조건 + 후류)", True)
+        self.c_lift = combo(TRI, "자동: 하류를 향한 날카로운 뒷전(날개, 핀)이 있으면 Kutta 조건 + 후류로 양력 계산")
         self.s_te = num(60, 1, 179, 1, 5, "°", "두 면 사이 각이 이보다 작은 하류 모서리를 뒷전으로 판정")
         self.s_wake = num(30, 1, 1000, 1, 5, "× 형상 크기")
         self.c_wake = combo(WAKE_DIR)
@@ -507,29 +540,30 @@ class MainWindow(QtWidgets.QMainWindow):
         self.c_shadow = combo(SHADOW)
         self.k_ground = check("지면 효과 (움직이는 지면, 영상법)", False,
                               "지면 아래에 거울상 물체를 두어 지면을 표현합니다. 받음각 0° 에서만 가능합니다.")
+        self.c_gz = combo(GROUND_Z, "자동: 바퀴 아래 등 형상 최저점 바로 아래. 땅에 붙음: 건물처럼 바닥면이 지면인 물체")
         self.s_gz = num(0.0, -1e6, 1e6, 4, 0.01, "m", "지면 높이 z (형상은 이보다 위에 있어야 함)")
-        self.k_ground.toggled.connect(self.s_gz.setEnabled)
-        self.s_gz.setEnabled(False)
-        self.k_base = check("경험적 후면(base) 압력", False,
-                            "퍼텐셜 유동은 박리를 계산하지 못하므로, 뒤를 향한 면에 박리 후류 압력을 직접 줍니다.")
-        self.s_bcp = num(-0.2, -2.0, 1.0, 3, 0.05, tip="후면 Cp (자동차 보통 -0.1 ~ -0.3)")
+        self.k_ground.toggled.connect(self._ground_widgets)
+        self.c_gz.currentIndexChanged.connect(self._ground_widgets)
+        self.c_base = combo(TRI, "퍼텐셜 유동은 박리를 계산하지 못하므로, 뒤를 향한 면에 박리 후류 압력을 직접 줍니다. "
+                                 "자동: 뒤를 향한 뭉툭한 면이 정면 면적의 5 % 이상이면 켬")
+        self.s_bcp = num(-0.2, -2.0, 1.0, 3, 0.05, tip="후면 Cp (자동차 -0.1 ~ -0.3, 건물·모서리 날카로운 물체 -0.3 ~ -0.5)")
         self.s_bang = num(30, 0, 89, 1, 5, "°", "법선이 자유류 방향과 이 각도 안에 있는 패널을 후면으로 봄")
-        for w in (self.s_bcp, self.s_bang):
-            self.k_base.toggled.connect(w.setEnabled)
-            w.setEnabled(False)
-        b_car = QtWidgets.QPushButton("자동차 설정 적용")
-        b_car.setToolTip("패널법, 양력(후류) 끔, 지면 효과 켬, 후면 압력 켬, 정면 투영 기준 면적, 받음각 0°, 완전 난류에 가깝게")
-        b_car.clicked.connect(self.preset_car)
+        self.c_base.currentIndexChanged.connect(
+            lambda: [w.setEnabled(self.c_base.currentData() != "off") for w in (self.s_bcp, self.s_bang)])
+        self._ground_widgets()
         return form_page(
+            group("형상 종류", [("형상 종류", self.c_body)],
+                  "고르면 아래 설정이 그 형상에 맞게 바뀝니다. '자동'은 형상(날카로운 뒷전, 뭉툭한 뒷면)을 보고 "
+                  "양력 해석·후면 압력·기준 면적을 정합니다. 지면 위 물체(자동차, 건물)는 직접 골라 주세요."),
             group("방법", [("해석 방법", self.c_method)],
                   "자동: M < 0.85 패널법, M ≥ 1.2 수정 Newton법. 천음속은 두 방법 모두 정확하지 않습니다."),
-            group("패널법", [self.k_lift, ("뒷전 판정 각", self.s_te), ("후류 길이", self.s_wake),
+            group("패널법", [("양력 계산 (Kutta + 후류)", self.c_lift), ("뒷전 판정 각", self.s_te), ("후류 길이", self.s_wake),
                            ("후류 방향", self.c_wake), ("날개-동체 접합부", self.c_junc), ("압축성 보정", self.c_comp)]),
             group("점성", [self.k_visc, ("천이 Re_x", self.s_tr), self.k_turb]),
-            group("지면·박리 (자동차 등)", [self.k_ground, ("지면 z", self.s_gz), self.k_base,
-                                        ("후면 Cp", self.s_bcp), ("후면 판정 각", self.s_bang), b_car],
-                  "날개가 아닌 물체(자동차, 건물 등)도 닫힌 솔리드면 해석됩니다. 퍼텐셜 유동은 박리를 예측하지 "
-                  "못하므로 뭉툭한 뒷면의 압력항력은 '후면 압력' 모델(경험값)에 따라 달라집니다."),
+            group("지면·박리", [self.k_ground, ("지면 높이", hrow(self.c_gz, self.s_gz)),
+                              ("후면(박리) 압력", self.c_base), ("후면 Cp", self.s_bcp), ("후면 판정 각", self.s_bang)],
+                  "퍼텐셜 유동은 박리를 예측하지 못하므로 뭉툭한 뒷면의 압력항력은 '후면 압력' 모델(경험값)에 "
+                  "따라 달라집니다."),
             group("수정 Newton법", [("그늘면 Cp", self.c_shadow)]))
 
     # ------------------------------------------------------------ ROI 탭
@@ -705,10 +739,13 @@ class MainWindow(QtWidgets.QMainWindow):
         ref = {k: (None if self.k_ref[k].isChecked() else v) for k, v in
                (("area", self.s_area.value()), ("chord", self.s_chord.value()), ("span", self.s_span.value()),
                 ("moment_center", self.v_mc.value()))}
-        if ref["area"] is None and self.c_area.currentData() == "frontal":
-            ref["area"] = "frontal"
+        if ref["area"] is None and self.c_area.currentData() != "auto":
+            ref["area"] = self.c_area.currentData()
         return {
-            "geometry": {"step_file": self.e_step.text().strip() or None, "unit_scale": self.s_scale.value(),
+            "geometry": {"step_file": self.e_step.text().strip() or None,
+                         "unit_scale": "auto" if self.c_unit.currentData() == "auto" else self.s_scale.value(),
+                         "orientation": {"forward": self.c_fwd.currentData(), "up": self.c_up.currentData(),
+                                         "rotate_deg": self.v_rot.value(), "translate": self.v_trans.value()},
                          "fuse": self.k_fuse.isChecked(), "heal": self.k_heal.isChecked(),
                          "mesh": {"size_min": None if auto else self.s_smin.value(),
                                   "size_max": None if auto else self.s_smax.value(),
@@ -716,14 +753,17 @@ class MainWindow(QtWidgets.QMainWindow):
                                   "refine": self._refine}},
             "flow": {k: v for k, v in self._flow_dict().items()},
             "reference": ref,
-            "analysis": {"method": self.c_method.currentData(), "lifting": self.k_lift.isChecked(),
+            "analysis": {"body_type": self.c_body.currentData(), "method": self.c_method.currentData(),
+                         "lifting": tri_value(self.c_lift.currentData()),
                          "te_max_wedge_deg": self.s_te.value(), "wake_length": self.s_wake.value(),
                          "wake_direction": self.c_wake.currentData(), "junction": self.c_junc.currentData(),
                          "compressibility": self.c_comp.currentData(), "viscous": self.k_visc.isChecked(),
                          "transition_re": 0.0 if self.k_turb.isChecked() else self.s_tr.value(),
                          "newtonian_shadow": self.c_shadow.currentData(),
-                         "ground": {"enabled": self.k_ground.isChecked(), "z": self.s_gz.value()},
-                         "base_pressure": {"enabled": self.k_base.isChecked(), "cp": self.s_bcp.value(),
+                         "ground": {"enabled": self.k_ground.isChecked(),
+                                    "z": self.s_gz.value() if self.c_gz.currentData() == "value"
+                                    else self.c_gz.currentData()},
+                         "base_pressure": {"enabled": tri_value(self.c_base.currentData()), "cp": self.s_bcp.value(),
                                            "max_angle_deg": self.s_bang.value()},
                          "te_region": self._te_region},
             "roi": rois,
@@ -750,11 +790,20 @@ class MainWindow(QtWidgets.QMainWindow):
         g, m, f, r, a, o = (cfg["geometry"], cfg["geometry"]["mesh"], cfg["flow"], cfg["reference"],
                             cfg["analysis"], cfg["output"])
         self.e_step.setText(g["step_file"] or "")
-        sc = float(g["unit_scale"])
-        idx = next((i for i, (_, s) in enumerate(UNITS) if abs(s - sc) < 1e-12), len(UNITS))
-        self.c_unit.setCurrentIndex(idx)
-        self.s_scale.setValue(sc)
-        self.s_scale.setEnabled(idx == len(UNITS))
+        if str(g["unit_scale"]).lower() == "auto":
+            self.c_unit.setCurrentIndex(0)
+            self.s_scale.setEnabled(False)
+        else:
+            sc = float(g["unit_scale"])
+            idx = next((i for i, (_, s) in enumerate(UNITS) if abs(s - sc) < 1e-12), len(UNITS)) + 1
+            self.c_unit.setCurrentIndex(idx)
+            self.s_scale.setValue(sc)
+            self.s_scale.setEnabled(idx == len(UNITS) + 1)
+        ori = g.get("orientation") or {}
+        set_combo(self.c_fwd, str(ori.get("forward", "+x")).lower())
+        set_combo(self.c_up, str(ori.get("up", "+z")).lower())
+        self.v_rot.set(ori.get("rotate_deg") or (0, 0, 0))
+        self.v_trans.set(ori.get("translate") or (0, 0, 0))
         self.k_fuse.setChecked(bool(g["fuse"]))
         self.k_heal.setChecked(bool(g["heal"]))
         self.k_auto_size.setChecked(m["size_min"] is None and m["size_max"] is None)
@@ -793,7 +842,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.s_da.setValue(np.diff(sw).min() if len(sw) > 1 else 1.0)
 
         area = r["area"]
-        set_combo(self.c_area, area if area in ("planform", "frontal") else "planform")
+        set_combo(self.c_area, area if area in ("planform", "frontal") else "auto")
         for key, w in (("area", self.s_area), ("chord", self.s_chord), ("span", self.s_span)):
             auto = r[key] is None or isinstance(r[key], str)
             self.k_ref[key].setChecked(auto)
@@ -803,8 +852,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if r["moment_center"] is not None:
             self.v_mc.set(r["moment_center"])
 
+        self.c_body.blockSignals(True)
+        set_combo(self.c_body, a.get("body_type") or "auto")
+        self.c_body.blockSignals(False)
         set_combo(self.c_method, a["method"])
-        self.k_lift.setChecked(bool(a["lifting"]))
+        set_combo(self.c_lift, tri_key(a["lifting"]))
         self.s_te.setValue(float(a["te_max_wedge_deg"]))
         self.s_wake.setValue(float(a["wake_length"]))
         set_combo(self.c_wake, a.get("wake_direction", "body"))
@@ -817,8 +869,12 @@ class MainWindow(QtWidgets.QMainWindow):
         set_combo(self.c_shadow, a["newtonian_shadow"])
         gr, bp = a.get("ground") or {}, a.get("base_pressure") or {}
         self.k_ground.setChecked(bool(gr.get("enabled")))
-        self.s_gz.setValue(float(gr.get("z", 0.0)))
-        self.k_base.setChecked(bool(bp.get("enabled")))
+        z = gr.get("z", "auto")
+        set_combo(self.c_gz, z if isinstance(z, str) else "value")
+        if not isinstance(z, str):
+            self.s_gz.setValue(float(z))
+        self._ground_widgets()
+        set_combo(self.c_base, tri_key(bp.get("enabled", "auto")))
         self.s_bcp.setValue(float(bp.get("cp", -0.2)))
         self.s_bang.setValue(float(bp.get("max_angle_deg", 30.0)))
 
@@ -905,8 +961,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def browse_step(self):
         start = os.path.dirname(self.e_step.text()) if self.e_step.text() else HERE
-        p, _ = QtWidgets.QFileDialog.getOpenFileName(self, "STEP 파일 선택", start,
-                                                     "STEP (*.step *.stp *.STEP *.STP);;모든 파일 (*)")
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(self, "형상 파일 선택", start, FILE_FILTER)
         if p:
             self.e_step.setText(p)
             self.mesh = None
@@ -1151,32 +1206,66 @@ class MainWindow(QtWidgets.QMainWindow):
             f"덩어리 {m.n_components}개<br>표면적 {m.area.sum():.4g} m² · 부피 {m.volume:.4g} m³<br>"
             f"범위 x [{lo[0]:.3f}, {hi[0]:.3f}] · y [{lo[1]:.3f}, {hi[1]:.3f}] · z [{lo[2]:.3f}, {hi[2]:.3f}] m<br>"
             f"요소 크기 {m.mesh_size[0]:.4g} ~ {m.mesh_size[1]:.4g} m (배율 ×{m.mesh_scale:.2f})"
-            f"<br>패널법 메모리 ≈ {16 * m.n ** 2 / 2**30:.2f} GB" + warn)
+            f"<br>패널법 메모리 ≈ {16 * m.n ** 2 / 2**30:.2f} GB" + self._guess_text() + warn)
         self.l_mesh.setTextFormat(Qt.TextFormat.RichText)
 
-    def preset_car(self):
-        """자동차(지면 위 뭉툭한 물체) 해석에 맞는 설정."""
-        set_combo(self.c_method, "panel")
-        self.k_lift.setChecked(False)
-        self.k_ground.setChecked(True)
-        self.k_base.setChecked(True)
-        self.k_visc.setChecked(True)
-        self.k_turb.setChecked(False)
-        self.s_tr.setValue(1e5)
-        self.s_alpha.setValue(0.0)
-        self.k_sweep.setChecked(False)
+    def _guess_text(self):
+        try:
+            from .auto import detect_body_type
+            kind = detect_body_type(self.mesh, self.full_cfg())
+        except Exception:
+            return ""
+        txt = {"aircraft": "날카로운 뒷전 있음 → 양력 해석",
+               "bluff": "뭉툭한 뒷면 있음 → 후면(박리) 압력 모델",
+               "streamlined": "유선형 (뒷전·뭉툭한 뒷면 없음)"}[kind]
+        return (f"<br>형상 판단: <b>{txt}</b>. 지면 위 물체(자동차·건물)라면 ④ 해석 설정에서 "
+                "형상 종류를 골라 주세요.")
+
+    def _ground_widgets(self):
+        on = self.k_ground.isChecked()
+        self.c_gz.setEnabled(on)
+        self.s_gz.setEnabled(on and self.c_gz.currentData() == "value")
+
+    def apply_body_type(self, kind):
+        """형상 종류 선택 → 해석 설정 위젯 (기본값 위에 PRESETS 적용)."""
+        if getattr(self, "_loading", False):
+            return
+        from .config import _merge
+        p = _merge({k: DEFAULTS[k] for k in ("flow", "reference", "analysis")}, PRESETS.get(kind, {}))
+        a, r, f = p["analysis"], p["reference"], p["flow"]
+        set_combo(self.c_method, a["method"])
+        set_combo(self.c_lift, tri_key(a["lifting"]))
+        self.k_ground.setChecked(bool(a["ground"]["enabled"]))
+        set_combo(self.c_gz, a["ground"]["z"] if isinstance(a["ground"]["z"], str) else "value")
+        self._ground_widgets()
+        set_combo(self.c_base, tri_key(a["base_pressure"]["enabled"]))
+        self.s_bcp.setValue(float(a["base_pressure"]["cp"]))
+        self.k_turb.setChecked(float(a["transition_re"]) <= 0)
+        if float(a["transition_re"]) > 0:
+            self.s_tr.setValue(float(a["transition_re"]))
         self.k_ref["area"].setChecked(True)
-        set_combo(self.c_area, "frontal")
-        self.log("자동차 설정 적용: 패널법, 후류 없음, 지면 효과(z = %g m), 후면 Cp = %g, 정면 투영 기준 면적, α = 0°"
-                 % (self.s_gz.value(), self.s_bcp.value()))
+        set_combo(self.c_area, r["area"] if r["area"] in ("planform", "frontal") else "auto")
+        if "alpha_sweep" in PRESETS.get(kind, {}).get("flow", {}):
+            self.s_alpha.setValue(0.0)
+            self.k_sweep.setChecked(False)
+        label = dict(BODY_TYPES)[kind]
+        self.log(f"형상 종류 '{label}' 설정 적용: 양력 {self.c_lift.currentText()}, "
+                 f"지면 {'켬 (' + self.c_gz.currentText() + ')' if self.k_ground.isChecked() else '끔'}, "
+                 f"후면 압력 {self.c_base.currentText()} (Cp {self.s_bcp.value():g}), 기준 면적 {self.c_area.currentText()}")
 
     def fill_reference(self):
         if self.mesh is None:
             QtWidgets.QMessageBox.information(self, "메시 필요", "먼저 [메시 미리보기] 로 형상을 읽어 주세요.")
             return
         from .loads import default_reference
-        ref = default_reference(self.mesh, {"area": self.c_area.currentData(), "chord": None, "span": None,
-                                            "moment_center": None})
+        kind = self.c_area.currentData()
+        if kind == "auto":
+            lift = self.c_lift.currentData()
+            if lift == "auto":
+                from .auto import detect_body_type
+                lift = "on" if detect_body_type(self.mesh, self.full_cfg()) == "aircraft" else "off"
+            kind = "planform" if lift == "on" else "frontal"
+        ref = default_reference(self.mesh, {"area": kind, "chord": None, "span": None, "moment_center": None})
         self.s_area.setValue(ref["area"])
         self.s_chord.setValue(ref["chord"])
         self.s_span.setValue(ref["span"])

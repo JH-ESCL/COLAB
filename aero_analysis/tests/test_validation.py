@@ -7,6 +7,10 @@
 5. M=8 구, 수정 Newton법: CD = Cp_max / 2
 6. 지면 효과(영상법) = 거울상 구 2개를 직접 푼 결과
 7. Ahmed body (경사 25°, 지면·후면 압력 모델): 풍동 CD ≈ 0.285 근처
+8. 형상 방향(orientation)·단위 자동: y 가 위인 파일을 돌려 읽으면 원래 형상과 같음
+9. STL 입력: 단위 추정·다시 나누기, 정점 군집화로 패널 수 줄이기
+10. 땅에 붙은 물체(바닥면 제거 + 영상법) = 두 배 높이 물체를 자유 공간에서 푼 결과
+11. auto 판정: 날개 → 양력 해석, 구 → 후면 압력, 비행선(타원체) → 둘 다 끔
 """
 import os
 import sys
@@ -53,7 +57,7 @@ def test_isa():
 
 
 def _solver(step, **mesh):
-    cfg = load_config({"geometry": {"step_file": os.path.join(EX, step), "mesh": mesh},
+    cfg = load_config({"geometry": {"step_file": os.path.join(EX, step), "unit_scale": 1.0, "mesh": mesh},
                        "flow": {"mach": 1e-4}})
     m = load_step(cfg["geometry"], QUIET)
     return m, PanelSolver(m, cfg, QUIET)
@@ -88,7 +92,7 @@ def test_rectangular_wing_lift():
 
 
 def test_newtonian_sphere():
-    cfg = load_config({"geometry": {"step_file": os.path.join(EX, "sphere.step"),
+    cfg = load_config({"geometry": {"step_file": os.path.join(EX, "sphere.step"), "unit_scale": 1.0,
                                     "mesh": {"size_max": 0.04, "curvature_points": 30}},
                        "flow": {"mach": 8.0}})
     m = load_step(cfg["geometry"], QUIET)
@@ -119,7 +123,7 @@ def test_ground_image():
     _sphere_step(two, [(0, 0, 0.75), (0, 0, -0.75)])
     F = []
     for step, ground in ((one, True), (two, False)):
-        cfg = load_config({"geometry": {"step_file": step, "fuse": False,
+        cfg = load_config({"geometry": {"step_file": step, "fuse": False, "unit_scale": 1.0,
                                         "mesh": {"size_max": 0.08, "curvature_points": 0, "max_panels": 4000}},
                            "flow": {"mach": 1e-4}, "analysis": {"ground": {"enabled": ground, "z": 0.0}}})
         m = load_step(cfg["geometry"], QUIET)
@@ -130,6 +134,107 @@ def test_ground_image():
     assert F[0][2] < -0.05                          # 지면 쪽으로 끌림
     assert abs(F[0][2] - F[1][2]) < 0.05 * abs(F[1][2])
     assert abs(F[0][0]) < 0.01
+
+
+def _gmsh_write(path, build):
+    import gmsh
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.model.add("t")
+    build(gmsh.model.occ)
+    gmsh.model.occ.synchronize()
+    if path.endswith(".stl"):
+        gmsh.option.setNumber("Mesh.MeshSizeMax", 20)
+        gmsh.model.mesh.generate(2)
+    gmsh.write(path)
+    gmsh.finalize()
+
+
+def _mesh(path, **geo):
+    cfg = load_config({"geometry": {"step_file": path, "mesh": {"max_panels": 3000}, **geo},
+                       "flow": {"mach": 0.1}})
+    return load_step(cfg["geometry"], QUIET), cfg
+
+
+def test_orientation_and_units():
+    import tempfile
+    d = tempfile.mkdtemp()
+    a, b = os.path.join(d, "a.step"), os.path.join(d, "b.step")
+    _gmsh_write(a, lambda o: o.addBox(0, -100, 50, 1000, 200, 300))           # mm: x 앞→뒤, z 위
+    # 같은 상자를 파일 좌표 (X, Y, Z) = (-y, z, -x) 로: 위 = +Y, 앞→뒤 = -Z
+    _gmsh_write(b, lambda o: o.addBox(-100, 50, -1000, 200, 300, 1000))
+    m1, _ = _mesh(a)                                                           # unit_scale auto (mm 헤더)
+    m2, _ = _mesh(b, orientation={"forward": "-z", "up": "+y"})
+    assert np.allclose(m1.bbox, [[0, -0.1, 0.05], [1.0, 0.1, 0.35]], atol=1e-6)
+    assert np.allclose(m2.bbox, m1.bbox, atol=1e-6)
+    m3, _ = _mesh(a, orientation={"rotate_deg": [0, 90, 0]})                  # 피치 90°: 중심 기준
+    ext = m3.bbox[1] - m3.bbox[0]
+    assert np.allclose(ext, [0.3, 0.2, 1.0], atol=1e-6)
+    assert np.allclose((m3.bbox[0] + m3.bbox[1]) / 2, (m1.bbox[0] + m1.bbox[1]) / 2, atol=1e-6)
+
+
+def test_stl_input():
+    import tempfile
+    from aero.geometry import SurfaceMesh, cluster_decimate
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "ball.stl")
+    _gmsh_write(p, lambda o: o.addSphere(0, 0, 0, 500))                       # mm 수치, 단위 정보 없음
+    m, _ = _mesh(p)
+    assert m.open_edges == 0 and m.n <= 3000
+    assert abs(m.area.sum() - 4 * np.pi * 0.25) < 0.02 * np.pi              # mm 로 추정 → r = 0.5 m
+    n2, t2, f2 = cluster_decimate(m.nodes, m.tris, m.face, 0.15)
+    m2 = SurfaceMesh(n2, t2, f2)
+    assert m2.n < m.n / 3 and m2.open_edges == 0
+    assert abs(m2.volume - 4 / 3 * np.pi * 0.125) < 0.15 * (4 / 3 * np.pi * 0.125)
+
+
+def test_ground_contact():
+    """땅(z=0)에 붙은 상자 = 높이 두 배 상자를 자유 공간에서 푼 것의 위쪽 절반."""
+    import tempfile
+    from aero.auto import remove_ground_contact
+    d = tempfile.mkdtemp()
+    one, two = os.path.join(d, "one.step"), os.path.join(d, "two.step")
+    _gmsh_write(one, lambda o: o.addBox(0, -500, 0, 1000, 1000, 1500))
+    _gmsh_write(two, lambda o: o.addBox(0, -500, -1500, 1000, 1000, 3000))
+    F = []
+    for path, ground in ((one, True), (two, False)):
+        cfg = load_config({"geometry": {"step_file": path, "mesh": {"size_max": 0.12, "curvature_points": 0,
+                                                                   "max_panels": 4000}},
+                           "flow": {"mach": 1e-3},
+                           "analysis": {"ground": {"enabled": ground, "z": "contact"}}})
+        m = load_step(cfg["geometry"], QUIET)
+        if ground:
+            m, z = remove_ground_contact(m, QUIET)
+            cfg["analysis"]["ground"]["z"] = z
+            assert abs(z) < 1e-9 and m.open_edges > 0
+        _, cp, _ = PanelSolver(m, cfg, QUIET).solve(np.array([1.0, 0, 0]))
+        up = m.centroid[:, 2] > 0
+        front = up & (m.normal[:, 0] < -0.99)
+        F.append((cp[front] * m.area[front]).sum() / m.area[front].sum())
+    print(f"ground contact: front mean Cp {F[0]:.4f} vs doubled box {F[1]:.4f}")
+    assert abs(F[0] - F[1]) < 0.03
+
+
+def test_auto_settings():
+    import tempfile
+    from aero import auto
+    d = tempfile.mkdtemp()
+    ell = os.path.join(d, "ell.step")
+
+    def airship(o):
+        s = o.addSphere(0, 0, 0, 250)
+        o.dilate([(3, s)], 0, 0, 0, 4, 1, 1)
+    _gmsh_write(ell, airship)
+    cases = [(os.path.join(EX, "wing.step"), 1.0, True, False),
+             (os.path.join(EX, "sphere.step"), 1.0, False, True),
+             (ell, "auto", False, False)]
+    for path, us, lift, base in cases:
+        m, cfg = _mesh(path, unit_scale=us)
+        r = auto.resolve(cfg, m, "panel", QUIET)
+        a = r["analysis"]
+        print(os.path.basename(path), a["lifting"], a["base_pressure"]["enabled"], r["reference"]["area"])
+        assert a["lifting"] is lift and a["base_pressure"]["enabled"] is base
+        assert r["reference"]["area"] == ("planform" if lift else "frontal")
 
 
 def test_ahmed_body():

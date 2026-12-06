@@ -21,6 +21,19 @@
       -0.02
     ]
   },
+  "settings": {
+    "body_type": "auto",
+    "lifting": true,
+    "ground": {
+      "enabled": false,
+      "z": "auto"
+    },
+    "base_pressure": {
+      "enabled": false,
+      "cp": -0.2,
+      "max_angle_deg": 30.0
+    }
+  },
   "mesh": {
     "panels": 7334,
     "nodes": 3669

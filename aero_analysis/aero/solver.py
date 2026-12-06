@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from . import loads, newtonian, panel, roi as roi_mod, viscous
+from . import auto, loads, newtonian, panel, roi as roi_mod, viscous
 from .config import flow_state, freestream_dir
 from .geometry import load_step
 
@@ -70,23 +70,32 @@ def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, canc
             " geometry.heal: true 를 시도해 보세요.")
 
     state = flow_state(cfg["flow"])
-    ref = loads.default_reference(mesh, cfg["reference"])
     method = choose_method(cfg["analysis"]["method"], state["M"], log)
+    cfg = auto.resolve(cfg, mesh, method, log)          # auto 값 → 형상에 맞는 값
+    gcfg = cfg["analysis"].get("ground") or {}
+    if gcfg.get("enabled") and auto.is_contact(gcfg.get("z")):
+        if method != "panel":
+            raise ValueError("ground.z = contact(땅에 붙은 물체)는 패널법(아음속)에서만 쓸 수 있습니다.")
+        mesh, gcfg["z"] = auto.remove_ground_contact(mesh, log)
+    ref = loads.default_reference(mesh, cfg["reference"])
     if mesh.n > 12000:
         log(f"  [주의] 패널 {mesh.n}개: 영향계수 행렬에 약 {2 * 8 * mesh.n ** 2 / 2**30:.1f} GB 메모리가 필요합니다.")
     log(f"  자유류: M={state['M']:.3f}, V={state['V']:.2f} m/s, ρ={state['rho']:.4f} kg/m³, "
         f"q={state['q']:.1f} Pa, Re/m={state['rho'] * state['V'] / state['mu']:.3e}")
     log(f"  기준값: S={ref['area']:.4g} m², c={ref['chord']:.4g} m, b={ref['span']:.4g} m, "
         f"모멘트 기준점={np.round(ref['moment_center'], 4).tolist()}")
-    gz = panel.ground_z(cfg)
+    gz = panel.ground_z(cfg, mesh)
     if gz is not None:
         zmin = float(mesh.nodes[:, 2].min())
-        log(f"  지면 z = {gz:g} m, 형상 최저점 z = {zmin:.4g} m (지상고 {zmin - gz:.4g} m)")
-        if zmin <= gz:
+        h_low = zmin - auto.auto_ground_z(mesh)                 # 바닥 근처 패널 크기
+        log(f"  지면 z = {gz:.4g} m, 형상 최저점 z = {zmin:.4g} m (지상고 {zmin - gz:.4g} m)")
+        contact = hasattr(mesh, "removed")
+        if zmin <= gz - (1e-4 * mesh.length if contact else 0.0) or (zmin <= gz and not contact):
             raise ValueError(f"형상이 지면(z = {gz:g} m)에 닿거나 아래로 내려갑니다 (최저 z = {zmin:.4g} m). "
-                             "바퀴가 지면에 닿는 형상은 바퀴를 조금 띄우거나 지면 z 를 낮추세요.")
-        if zmin - gz < 1.5 * mesh.size:
-            log(f"  [주의] 지상고({zmin - gz:.3g} m)가 패널 크기({mesh.size:.3g} m)에 비해 작습니다. "
+                             "지면 z 를 auto 로 두거나 형상 최저점보다 낮추세요. "
+                             "위·아래 방향이 맞는지(geometry.orientation.up)도 확인하세요.")
+        if not contact and zmin - gz < 0.7 * h_low:
+            log(f"  [주의] 지상고({zmin - gz:.3g} m)가 바닥 근처 패널 크기({h_low:.3g} m)에 비해 작습니다. "
                 "바닥면 ROI 에 mesh_size 를 작게 주세요.")
         if method == "newtonian":
             log("  [주의] 수정 Newton법에서는 지면 효과를 고려하지 않습니다.")
@@ -102,6 +111,12 @@ def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, canc
     beta = float(cfg["flow"]["beta"])
     alphas = cfg["flow"]["alpha_sweep"] or []
     alphas = sorted(set([float(a) for a in alphas] + [alpha0]))
+    if gz is not None and method == "panel" and any(abs(a) > 1e-9 for a in alphas):
+        if abs(alpha0) > 1e-9:
+            raise ValueError("지면 효과는 받음각 0° 에서만 계산할 수 있습니다 (자유류가 지면과 평행). "
+                             "차체 자세(피치)는 geometry.orientation.rotate_deg 의 y 값으로 형상을 돌려 주세요.")
+        log("  [주의] 지면 효과: 받음각 0° 이외의 스윕 값은 건너뜁니다.")
+        alphas = [0.0]
 
     log(f"[2/4] 유동 해석: {'소스-더블릿 패널법' if method == 'panel' else '수정 Newton법'}, "
         f"받음각 {alphas} deg, 옆미끄럼각 {beta} deg")
@@ -181,7 +196,10 @@ def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, canc
 
 def _write_outputs(res, out_dir, log):
     st = {k: float(v) for k, v in res.state.items()}
+    a = res.cfg["analysis"]
     summary = {"method": res.method, "freestream": st, "reference": res.ref,
+               "settings": {"body_type": a.get("body_type"), "lifting": a.get("lifting"),
+                            "ground": a.get("ground"), "base_pressure": a.get("base_pressure")},
                "mesh": {"panels": res.mesh.n, "nodes": len(res.mesh.nodes)},
                "cases": [{"alpha": c["alpha"], "beta": c["beta"], "coefficients": c["coef"]}
                          for c in res.cases]}

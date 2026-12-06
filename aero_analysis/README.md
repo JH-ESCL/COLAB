@@ -1,10 +1,16 @@
 # STEP 형상 공력 해석 (Python + matplotlib)
 
-3D **STEP 파일**과 **공력 파라미터·해석 파라미터**를 입력하면, 형상 표면을 패널로 나눠 공력 해석을 하고
+3D **형상 파일**(STEP, IGES, BREP, STL)과 **공력 파라미터·해석 파라미터**를 입력하면, 형상 표면을 패널로 나눠 공력 해석을 하고
 **관심 영역(ROI)** 의 압력 분포·하중·계수를 **matplotlib** 그림으로 출력합니다.
+항공기뿐 아니라 자동차, 건물, 로켓, 비행선, 공 등 **닫힌 솔리드라면 어떤 형상이든** 같은 방법으로 해석합니다.
+
+```bash
+python run_aero.py 내형상.step --velocity 30                      # 설정 파일 없이: 단위·메시·양력·기준 면적 자동
+python run_aero.py 내차.stl --velocity 33 --type ground_vehicle --up=+y --forward=-z
+```
 
 ```
-STEP ─► gmsh 표면 삼각형 메시 ─► 유동 해석 ─► 표면마찰 ─► 전체/ROI 하중 적분 ─► 그림·CSV·JSON
+형상 ─► gmsh 표면 삼각형 메시 ─► 유동 해석 ─► 표면마찰 ─► 전체/ROI 하중 적분 ─► 그림·CSV·JSON
          (ROI 국부 세분화)       아음속: 소스-더블릿 패널법 (Kutta 조건 + 후류)
                                  초·극초음속: 수정 Newton법
 ```
@@ -18,10 +24,13 @@ python aero_gui.py                      # Windows: aero_gui.pyw 더블클릭
 
 ![GUI — 결과](docs/gui_result.png)
 
-1. **① 형상** — [찾기…] 로 STEP 파일 선택, 단위(mm 등)와 메시 크기 지정
+1. **① 형상** — [찾기…] 로 형상 파일(STEP/IGES/BREP/STL) 선택. 단위는 '자동'이면 파일에서 읽고,
+   파일의 위·앞 방향이 다르면 **형상 방향**(앞→뒤 축, 위 축, 추가 회전)을 맞춥니다. [메시 미리보기] 를 누르면
+   형상을 보고 종류(날카로운 뒷전 / 뭉툭한 뒷면 / 유선형)를 판단해 알려 줍니다
 2. **② 공력 조건** — 마하수 또는 속도, 고도, 받음각·옆미끄럼각, 받음각 스윕. 아래에 자유류 상태(q, Re/m, 해석 방법)가 바로 계산되어 표시됩니다
 3. **③ 기준값** — 기준 면적·시위·스팬·모멘트 기준점 (자동 또는 [메시에서 추정값 채우기])
-4. **④ 해석 설정** — 해석 방법, 양력(Kutta)/후류, 압축성 보정, 표면마찰·천이
+4. **④ 해석 설정** — **형상 종류**(자동 / 항공기 / 자동차 / 건물 / 뭉툭한 물체 / 유선형)를 고르면 아래 설정이 그에 맞게 바뀝니다.
+   해석 방법, 양력(Kutta)/후류, 압축성 보정, 표면마찰·천이, 지면 효과, 후면(박리) 압력
 5. **⑤ 관심 영역** — [추가] 로 ROI 를 만들고 상자/구/원기둥/STEP 면 번호로 지정. ROI 마다 국부 메시 크기,
    윗면만 고르는 법선 필터, 단면 Cp·하중 분포 그림을 켤 수 있습니다
 6. **[메시 미리보기] (F5)** — 메시와 ROI 를 3D(마우스로 회전)·위·아래 모습으로 확인. '보기: STEP 면 번호' 로 면 번호 확인
@@ -42,7 +51,8 @@ aero_analysis/
 ├─ aero/
 │  ├─ config.py             입력 파일 읽기, 기본값, 자유류 상태
 │  ├─ atmosphere.py         ISA 표준대기, Sutherland 점성
-│  ├─ geometry.py           STEP → 표면 메시 (gmsh/OpenCASCADE), 법선 방향 정리
+│  ├─ geometry.py           형상 파일 → 표면 메시 (gmsh/OpenCASCADE), 단위·방향, STL 다시 나누기
+│  ├─ auto.py               auto 설정 판정 (양력 해석, 후면 압력, 기준 면적, 지면 높이), 땅 접촉면 제거
 │  ├─ panel.py              3D 소스-더블릿 패널법, 뒷전/후류, Trefftz 유도항력, 압축성 보정
 │  ├─ _kernels.py           영향계수 행렬 (numba JIT, 없으면 numpy)
 │  ├─ newtonian.py          수정 Newton 이론
@@ -55,6 +65,9 @@ aero_analysis/
 ├─ examples/
 │  ├─ make_example_step.py  예제 STEP 생성 (날개-동체, 직사각형 날개, 구)
 │  ├─ wing_body.yaml        아음속 날개-동체 예제 (ROI 4개, 받음각 스윕)
+│  ├─ any_shape.yaml        아무 형상용 기본 틀 (거의 모두 auto)
+│  ├─ make_car_step.py      자동차 예제 STEP 생성 (Ahmed body, 세단형 차체)
+│  ├─ ahmed_body.yaml, car.yaml   자동차 예제 (지면 효과, 후면 압력)
 │  ├─ sphere_hypersonic.yaml  M=8 구 (수정 Newton법)
 │  └─ results/              예제 출력
 └─ tests/test_validation.py 검증 (영향계수, ISA, 구, 날개 양력, Newton 구)
@@ -79,6 +92,9 @@ python run_aero.py examples/wing_body.yaml --alpha 6 --mach 0.4 --out results/a6
 python run_aero.py examples/wing_body.yaml --sweep -4:12:2     # 받음각 스윕
 python run_aero.py my.yaml --step my_part.step                 # STEP 파일만 바꿔서
 python run_aero.py my.yaml --list-faces                        # ROI 지정용 STEP 면 번호 표·그림(00_faces.png)
+python run_aero.py my.yaml --type ground_vehicle               # 형상 종류 프리셋 덮어쓰기
+python run_aero.py part.igs --mach 0.5 --sweep 0:8:2           # 설정 파일 없이 형상 파일로 바로
+python run_aero.py part.stl --velocity 20 --unit mm --up=+y --forward=-z   # 방향·단위 지정 (음수 축은 = 로)
 python -m pytest tests -q -s                                   # 검증
 ```
 
@@ -95,12 +111,13 @@ res = run_analysis(cfg)                    # res.primary["coef"]["right_wing"]["
 
 전체 예시는 `examples/wing_body.yaml`, 모든 항목과 기본값은 `aero/config.py` 의 `DEFAULTS` 에 있습니다.
 
-**좌표계**: x = 기수→꼬리(하류), y = 오른쪽 날개, z = 위. STEP 형상을 이 방향으로 맞춰 주세요.
+**해석 좌표계**: x = 앞→뒤(하류, 유동 방향), y = 오른쪽, z = 위. 파일 좌표가 다르면 `geometry.orientation` 으로 맞춥니다.
 
 | 구역 | 항목 | 설명 |
 |---|---|---|
-| `geometry` | `step_file` | STEP 경로 (설정 파일 기준 상대 경로 가능) |
-| | `unit_scale` | STEP 단위 → m (mm 파일이면 `0.001`) |
+| `geometry` | `step_file` (또는 `file`) | 형상 파일: `.step .stp .iges .igs .brep .stl` (설정 파일 기준 상대 경로 가능) |
+| | `unit_scale` | `auto` (기본: STEP·IGES 는 파일에 적힌 단위, STL·BREP 은 최대 치수 > 20 이면 mm 로 추정) 또는 숫자 (mm 로 읽힌 수치 × 배율 = m) |
+| | `orientation` | `forward`/`up`: 파일에서 앞→뒤 축·위 축 (`+x -x +y -y +z -z`), `rotate_deg` [x, y, z] 추가 회전(형상 중심 기준, y + = 기수 들기), `translate` [m] |
 | | `fuse` / `heal` | 여러 솔리드 합치기 / OCC 형상 치유 |
 | | `mesh.size_min/size_max` | 요소 크기 [m] |
 | | `mesh.curvature_points` | 곡률 세분화 (원 한 바퀴당 요소 수) |
@@ -111,8 +128,9 @@ res = run_analysis(cfg)                    # res.primary["coef"]["right_wing"]["
 | | `alpha`, `beta` | 받음각·옆미끄럼각 [deg] (`alpha` 에서 상세 그림) |
 | | `alpha_sweep` | 받음각 리스트 → 스윕 그래프 |
 | `reference` | `area`, `chord`, `span`, `moment_center` | 기준 면적·시위·스팬·모멘트 기준점 (생략 시 형상에서 추정). `area: frontal` = 정면 투영 면적 (자동차), `planform` = 위 투영 (기본) |
-| **해석** `analysis` | `method` | `auto` (M<0.85 패널법, M≥1.2 수정 Newton) / `panel` / `newtonian` |
-| | `lifting` | 날카로운 뒷전에서 Kutta 조건 + 후류 |
+| **해석** `analysis` | `body_type` | 형상 종류 프리셋: `auto` / `aircraft` / `ground_vehicle` / `ground_mounted` / `bluff` / `streamlined` (아래 표) |
+| | `method` | `auto` (M<0.85 패널법, M≥1.2 수정 Newton) / `panel` / `newtonian` |
+| | `lifting` | 날카로운 뒷전에서 Kutta 조건 + 후류. `auto`: 뒷전 총길이 ≥ 형상 길이의 5 % 이면 켬 |
 | | `te_max_wedge_deg` | 이 각보다 뾰족한 하류 모서리를 뒷전으로 판정 |
 | | `te_region` | 뒷전을 찾을 상자 목록 (자동 판정이 틀릴 때) |
 | | `wake_length`, `wake_direction` | 후류 길이(형상 크기 배수), 방향 `body`(+x, 기본) / `freestream` |
@@ -120,8 +138,8 @@ res = run_analysis(cfg)                    # res.primary["coef"]["right_wing"]["
 | | `compressibility` | `karman-tsien` / `prandtl-glauert` / `none` |
 | | `viscous`, `transition_re` | 표면마찰 on/off, 천이 Re_x (0 = 완전 난류) |
 | | `newtonian_shadow` | 그늘면 Cp: `zero` / `vacuum` (-1/M²) |
-| | `ground` | `{enabled, z}` 지면 효과 (움직이는 지면, 영상법). α = 0° 에서만 |
-| | `base_pressure` | `{enabled, cp, max_angle_deg}` 뒤를 향한 면에 경험적 박리 후류 Cp 지정 |
+| | `ground` | `{enabled, z}` 지면 효과 (움직이는 지면, 영상법). α = 0° 에서만. `z`: 숫자 / `auto` (최저점 바로 아래) / `contact` (최저점 = 지면, 바닥면 제거) |
+| | `base_pressure` | `{enabled, cp, max_angle_deg}` 뒤를 향한 면에 경험적 박리 후류 Cp 지정. `enabled: auto` → 뒤 향한 면 ≥ 정면 면적의 5 % 이면 켬 |
 | `roi` | (목록) | 아래 참고 |
 | `output` | `dir`, `dpi`, `show`, `plots` | 출력 폴더, 해상도, 창 띄우기, 그릴 그림 |
 | | `sections` | `{roi, axis: x|y|z, positions: [...]}` 단면 Cp |
@@ -159,10 +177,54 @@ ROI 이름은 영문을 권장합니다 (그림에 한글을 쓰려면 NanumGoth
 
 모멘트 부호: Cl(롤) 오른쪽 날개 내려가면 +, Cm(피치) 기수 들면 +, Cn(요) 기수 오른쪽이면 +.
 
-## 자동차 등 날개가 아닌 형상
+## 모든 형상에 쓰기 (형상 종류와 auto 설정)
 
-닫힌 솔리드라면 형상 종류는 상관없습니다 (자동차, 기차, 건물, 드론 동체 …). 자동차는 다음처럼 설정합니다.
-GUI 에서는 ④ 해석 설정 탭의 **[자동차 설정 적용]** 버튼이 아래 값을 한 번에 넣어 줍니다.
+설정 값 대부분은 `auto` 가 기본이라, 형상 파일과 속도만 주면 형상을 보고 정합니다 (`examples/any_shape.yaml`).
+판정 내용은 실행 기록에 `[자동]` 으로 나옵니다.
+
+| auto 항목 | 정하는 방법 |
+|---|---|
+| 단위 `unit_scale` | STEP·IGES: 파일 헤더의 단위. STL·BREP: 단위 정보가 없어 최대 치수 > 20 이면 mm, 아니면 m |
+| 양력 해석 `lifting` | 하류를 향한 날카로운 모서리(쐐기각 < 60°)의 총길이가 형상 길이의 5 % 이상 → Kutta 조건 + 후류 |
+| 후면 압력 `base_pressure.enabled` | 뒤(유동 방향)를 향한 면적이 정면 투영 면적의 5 % 이상 → 박리 후류 Cp 적용 |
+| 기준 면적 `reference.area` | 양력 해석이면 위 투영(planform), 아니면 정면 투영(frontal) |
+| 지면 높이 `ground.z: auto` | 형상 최저점에서 바닥 근처 패널 크기만큼 아래 (바퀴가 지면에 닿는 차) |
+| 요소 크기 | 형상 중간 치수의 0.4 ~ 5 %, 패널 수가 `max_panels` 를 넘으면 자동으로 굵게 |
+
+지면 위 물체는 자동으로 알 수 없으므로 **형상 종류(`body_type`)** 를 골라 주세요 (GUI ④ 해석 설정 맨 위).
+직접 쓴 값은 프리셋보다 항상 우선합니다.
+
+| `body_type` | 예 | 설정 |
+|---|---|---|
+| `auto` | 모름 | 위 auto 판정 |
+| `aircraft` | 비행기, 날개, 핀 달린 로켓 | 양력 해석 켬, 후면 모델 끔, 위 투영 면적 |
+| `ground_vehicle` | 자동차, 트럭, 기차 | 지면 효과(z auto), 양력 해석 끔, 후면 Cp −0.2, 정면 면적, α = 0 |
+| `ground_mounted` | 건물, 탑, 구조물 | 바닥면을 지면으로(z contact: 바닥면 제거 + 영상법), 후면 Cp −0.4, 정면 면적 |
+| `bluff` | 공, 상자, 원기둥 (공중) | 후면 Cp −0.4, 정면 면적 |
+| `streamlined` | 비행선, 동체, 로켓 몸통 | 후면 모델 끔, 정면 면적 |
+
+형상 파일 처리:
+- **STEP / IGES / BREP**: OpenCASCADE 로 읽어 gmsh 로 삼각형 메시. 여러 솔리드는 합치고(`fuse`), 열린 모서리가 있으면
+  형상 치유(`heal`)로 한 번 더 시도해 나은 쪽을 씁니다. 아주 작은 떨어진 조각(뾰족한 끝의 찌꺼기 삼각형)은 지웁니다.
+- **STL**: 면을 분류해 gmsh 로 다시 나눕니다(ROI `mesh_size` 사용 가능). 실패하면 원래 삼각형을 쓰고,
+  `max_panels` 보다 많으면 정점 군집화로 줄입니다. STL 은 **닫힌(물샐틈없는) 메시**여야 합니다.
+- **방향**: CAD 에서 y 가 위인 파일은 `up: +y`, 차가 −z 로 달리는 파일은 `forward: -z`(유동은 앞→뒤이므로 차의 뒤쪽 방향 축).
+  [메시 미리보기] 나 `--list-faces` 그림으로 확인하세요.
+
+시험한 형상 (모두 같은 코드, 설정은 `--type` 만):
+
+| 형상 | 입력 | 결과 |
+|---|---|---|
+| 세단형 차체 | STEP / y 가 위인 STEP / STL | CD 0.267 / 0.257 / 0.248 (지면 높이 auto 차이) |
+| Ahmed body | IGES | CD 0.33 (지면 auto) |
+| 건물 20×30×60 m | STEP, `ground_mounted` | CD 0.84, 지붕 들림 CL +0.36 |
+| 핀 달린 로켓 | STEP, auto | 핀 뒷전 감지 → 양력 해석, M 0.5 와 M 5 (수정 Newton) |
+| 비행선(4:1 타원체) | STEP, auto | 후면 모델 끔, 압력항력 ≈ 0, 마찰 CD 0.04 |
+| 공 | STEP, auto | 후면 모델 켬 |
+
+## 자동차 예제
+
+자동차는 다음처럼 설정합니다 (`body_type: ground_vehicle` 과 같음).
 
 ```yaml
 reference: {area: frontal}          # 정면 투영 면적 기준 CD
@@ -196,7 +258,12 @@ python run_aero.py examples/car.yaml
 - 경사 뒷유리·트렁크의 C-필러 와류, 휠 하우스, 바퀴 회전, 냉각 유동, 바닥 요철은 모델링하지 않습니다.
 - **양력(CL)은 신뢰하기 어렵습니다.** 매끈한 바닥과 움직이는 지면에서 바닥 아래 흐름이 실제보다 빨라져 다운포스가 과대 예측됩니다
   (Ahmed body 풍동 CL ≈ +0.3, 계산 −0.23). 앞부분·지붕·앞유리의 Cp 분포, 형상 변경에 따른 상대 비교는 유용합니다.
-- 지면 효과는 받음각 0° 에서만 정확합니다 (영상법). 바퀴가 지면에 닿는 형상은 바퀴를 조금 띄우세요.
+- 지면 효과는 받음각 0° 에서만 정확합니다 (영상법). 차체 자세(피치)는 `orientation.rotate_deg` 의 y 로 형상을 돌리세요.
+- 지면 높이가 결과에 큰 영향을 줍니다. 바퀴가 없는 차체(Ahmed body 등)는 `ground.z` 에 실제 지면 높이를 직접 넣으세요
+  (Ahmed body: z = 0 → CD 0.307, auto(최저점 바로 아래) → 0.324).
+- **건물**(`ground_mounted`): 모서리가 날카로운 물체는 앞 모서리에서 바로 박리하므로 실제 CD(직육면체 건물 약 1.2 ~ 1.4)보다
+  작게 나옵니다. 정면 풍압 분포와 형상 비교용으로 쓰세요.
+- **유선형 물체**는 퍼텐셜 유동에서 받음각이 있어도 양력이 0 입니다 (날카로운 뒷전이 없으면 순환이 생기지 않음). 피칭 모멘트(Munk)만 나옵니다.
 - 정량적인 항력·양력이 필요하면 RANS/LES CFD (OpenFOAM 등)가 필요합니다.
 
 ## 해석 방법과 한계
@@ -219,6 +286,10 @@ python run_aero.py examples/car.yaml
 | M = 8 구, 수정 Newton법 | CD 0.9125 (이론 0.9137) |
 | 지면 위 구 (영상법) vs 거울상 구 2개 | 힘 차이 0.1 %, Cp RMS 차이 2e-5 |
 | Ahmed body 25° (지면 + 후면 Cp −0.2) | CD 0.307 (풍동 0.285) |
+| 형상 방향·단위 자동 (y 가 위인 파일) | 원래 형상과 일치 |
+| STL (단위 추정, 다시 나누기, 군집화) | 표면적 오차 < 2 % |
+| 땅에 붙은 상자 vs 두 배 높이 상자(자유 공간) | 정면 평균 Cp 0.622 vs 0.629 |
+| auto 판정: 날개 / 구 / 타원체 | 양력 켬 / 후면 켬 / 둘 다 끔 |
 
 주의할 점:
 - **닫힌 솔리드**여야 합니다. 열린 면, 두께 없는 판(shell)은 패널법이 맞지 않습니다 (`heal: true` 시도).
