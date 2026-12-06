@@ -1,7 +1,15 @@
-# dynfem — STEP 형상 기반 3D 구조 동역학 해석기
+# dynfem — STEP 형상 기반 3D 동역학 해석기
 
-3D **STEP 파일**과 **하중 조건(YAML 입력 파일)** 을 받아 유한요소법으로 동역학 해석을 수행하고
+3D **STEP 파일**과 **하중 조건(YAML 입력 파일)** 을 받아 동역학 해석을 수행하고
 결과(수치·그래프·3D 형상 그림·애니메이션·ParaView 파일·보고서)를 출력하는 Python 프로그램입니다.
+두 가지 해석기가 들어 있습니다.
+
+| 명령 | 해석 | 메시 |
+|---|---|---|
+| `dynfem mbd` | **다물체 강체 동역학 (MBD, Adams 기본 기능 방식)** — 부품·조인트·모션·스프링/부싱/접촉, 기구 운동·반력·구동토크 | 불필요 (STEP 에서 질량특성 직접 계산) |
+| `dynfem run` | 유한요소 구조 동역학 — 탄성체의 진동·응력 (정적/모달/과도/조화) | gmsh 사면체 자동 생성 |
+
+MBD 는 아래 [다물체 동역학 (MBD)](#다물체-동역학-mbd--dynfem-mbd) 절을, 유한요소 해석은 그 다음 절들을 보세요.
 
 ```
 STEP ──► gmsh(OpenCASCADE) 사면체 메시 ──► 강성 K / 질량 M 조립 ──► 경계조건·하중
@@ -25,6 +33,153 @@ STEP ──► gmsh(OpenCASCADE) 사면체 메시 ──► 강성 K / 질량 M 
 | 감쇠 | 모드 감쇠비 `modal`(계산된 모든 모드에 정확히 적용), 레일리 `rayleigh`(α M + β K), 없음 |
 | 해석 | 정적 · 모달(고유진동수, 유효질량) · 과도응답(Newmark 직접적분 또는 모드중첩) · 조화응답(모드중첩 또는 직접) |
 | 결과 | 변위·속도·가속도·von Mises/주응력·반력 시간이력, 최대값과 발생 시각·위치, 동적증폭계수, 응력 엔벨로프, FRF |
+
+## 다물체 동역학 (MBD) — `dynfem mbd`
+
+Adams 의 기본 기능과 같은 방식의 **강체 다물체 동역학** 해석기입니다. 메시를 만들지 않고,
+STEP 솔리드의 부피 적분으로 부품의 **질량·무게중심·관성텐서**를 바로 계산한 뒤
+조인트로 연결된 기구의 운동방정식(뉴턴-오일러 + 구속식, 인덱스-1 DAE)을 시간적분합니다.
+
+```
+STEP 조립품 ──► 부품별 질량·CM·관성 ──► 조인트/모션/힘 요소 ──► 모델 점검(자유도·중복구속)
+                                                             │
+                        초기 조립(위치·속도) ──► 정적평형(선택) ──► 동역학 시간적분
+                                                             │
+      report.md · summary.json · results.csv · 그래프 PNG · animation.gif · vtk/mbd.pvd(ParaView)
+```
+
+### 사용법
+
+```bash
+# 1) STEP 의 솔리드(볼륨) 번호와 강재 기준 질량 확인 (MBD 모드는 솔리드를 병합하지 않음)
+dynfem inspect assembly.step --mbd --png parts.png
+
+# 2) 주석이 달린 MBD 입력 템플릿 생성 후 편집
+dynfem mbd-template mechanism.yaml
+
+# 3) 해석
+dynfem mbd mechanism.yaml
+```
+
+### 입력 예 (슬라이더-크랭크, `examples/mbd_slider_crank`)
+
+```yaml
+model:
+  name: slider_crank
+  units: {length: mm, angle: deg}       # Adams 기본 단위계: mm, kg, N, s, deg
+  gravity: [0, 0, -9806.65]             # mm/s^2
+geometry: {step_file: slider_crank.step, material: steel}
+ground: {volumes: [1]}
+parts:
+  - {name: crank,  volumes: [2]}
+  - {name: rod,    volumes: [3]}
+  - {name: slider, volumes: [4]}
+joints:
+  - {name: crank_pin,   type: revolute,      i: crank,  j: ground, location: [0, 0, 4],          axis: [0, 0, 1]}
+  - {name: crank_rod,   type: revolute,      i: rod,    j: crank,  location: [0, 50, 8],         axis: [0, 0, 1]}
+  - {name: rod_slider,  type: revolute,      i: slider, j: rod,    location: [141.42136, 0, 14], axis: [0, 0, 1]}
+  - {name: slider_rail, type: translational, i: slider, j: ground, location: [141.42136, 0, 24], axis: [1, 0, 0]}
+motions:
+  - {name: drive, joint: crank_pin, type: rotation, function: "720d*time"}     # 2 rev/s
+forces:
+  - {name: return_spring, type: spring, i: slider, j: ground, i_point: [161.42136, 0, 24],
+     j_point: [250, 0, 24], k: 2, c: 0.01, free_length: 120}       # N/mm, N*s/mm, mm
+  - {name: gas_load, type: force, part: slider, point: [141.42136, 0, 24], frame: ground,
+     function: ["-300*HAVSIN(time,0,0,0.125,1)*HAVSIN(time,0.125,1,0.25,0)", "0", "0"]}
+markers:
+  - {name: crank_pin_pt, part: rod, point: [0, 50, 8]}
+analysis:
+  dynamic: {end_time: 1.0, steps: 400}
+```
+
+결과 보고서 예: [docs/example_mbd_slider_crank/report.md](docs/example_mbd_slider_crank/report.md)
+
+![slider-crank](docs/example_mbd_slider_crank/animation.gif)
+
+### 모델 요소
+
+| 구분 | 종류 | 설명 |
+|---|---|---|
+| 부품 | STEP 볼륨 (`volumes`, `auto_parts`) | 재료/밀도로 질량·CM·관성 자동 계산. 여러 볼륨을 한 부품으로 합칠 수 있음 |
+| | 직접 입력 (`mass`, `cm`, `inertia`) | 형상 없는 집중질량, 또는 STEP 값 덮어쓰기. 초기 속도·각속도 지정 가능 |
+| 조인트 | `fixed` `revolute` `spherical` `cylindrical` `translational` `planar` `universal` | Adams 표준 조인트 (구속 자유도 6/5/3/4/5/3/4) |
+| 조인트 프리미티브 | `inline` `inplane` `orientation` `parallel_axes` `perpendicular` | (2/1/3/2/1) |
+| 모션 | `rotation` (revolute/cylindrical), `translation` (translational/cylindrical) | 변위 함수 f(time). 속도·가속도는 함수에서 해석적으로 미분(자동미분)해 사용 → 구동 토크/힘·동력 출력 |
+| 힘 | `spring` | 두 점 사이 선형 스프링-댐퍼 (k, c, 자유길이, 예하중) |
+| | `torsion_spring` | 회전 스프링-댐퍼 (kt, ct, 기준각, 예하중) |
+| | `bushing` | 6성분 부싱 (K, C, KT, CT) — J 마커 좌표계 기준 |
+| | `sforce` | 두 점 사이 사용자 함수 힘 (변수 `time`, 거리 `dm`, 상대속도 `vr`) |
+| | `force` / `torque` | 사용자 함수 벡터 힘·토크 (`frame: ground` 고정 방향 / `part` 부품과 함께 회전) |
+| | `contact` | 구-평면, 구-구 접촉. Adams IMPACT 형 `k·δ^e + STEP(δ,0,0,dmax,c)·δ̇` + 쿨롱 마찰(정·동마찰, 전이속도) |
+| 측정 | `markers` | 부품에 고정된 점의 위치·속도·가속도 |
+
+**초기 조건**: `initial_angle` / `initial_displacement` / `initial_velocity` (조인트), `initial_velocity` / `initial_angular_velocity` (부품).
+입력 위치가 구속식을 정확히 만족하지 않아도 초기 조립(질량가중 최소 이동 뉴턴법)으로 맞춥니다.
+
+### 함수식 (Adams 문법)
+
+`function` 은 `time` 의 식이며 각도는 라디안입니다 (`30d` = 30도). 대소문자 구분 없음.
+
+| 함수 | 의미 |
+|---|---|
+| `STEP(x, x0, h0, x1, h1)` | 3차 스텝 (Adams 동일) |
+| `STEP5(x, x0, h0, x1, h1)` | 5차 스텝 |
+| `HAVSIN(x, x0, h0, x1, h1)` | haversine 스텝 |
+| `SHF(x, x0, a, w, phi, b)` | `a·sin(w(x−x0) − phi) + b` |
+| `POLY(x, x0, a0, a1, ...)` | 다항식 |
+| `IF(expr, neg, zero, pos)` | Adams `IF(expr: neg, zero, pos)` 와 같음 (콜론 대신 쉼표) |
+| `INTERP(x, x0, y0, x1, y1, ...)` | 표 선형 보간 |
+| `SIN COS TAN ASIN ACOS ATAN SINH COSH TANH EXP LOG SQRT ABS SIGN MIN MAX`, 상수 `PI DTOR RTOD` | 수학 함수 |
+
+### 해석 기능
+
+- **모델 점검 (verify)**: 구속 야코비안의 계수로 실제 자유도를 계산하고, Gruebler 수와 함께 **중복 구속식**을 찾아
+  자동 제외합니다 (Adams 처럼 경고 출력). 모션이 중복이면 오류. 자유도 0 이면 기구학(kinematic) 해석입니다.
+- **정적평형** (`analysis.static: true`): 중력·스프링·부싱 등에 의한 평형 위치와 반력. 이후 동역학의 초기 상태로 사용.
+- **동역학**: 인덱스-1 DAE (구속력은 `C M⁻¹ Cᵀ λ = …` 로 매 스텝 계산) + Baumgarte 안정화 + 주기적 위치/속도 투영으로
+  구속 오차를 ~1e-7 m 이하로 유지. 적분기 LSODA(기본, 강성 자동 전환), RK45, DOP853, Radau, BDF.
+- **출력 채널**
+  - 부품: CM 위치·속도·가속도, 오일러각(yaw/pitch/roll), 각속도·각가속도
+  - 조인트: 반력/반모멘트 (I 부품이 받는 값, I 마커 기준, 전역 좌표), 상대 각도·변위·속도
+  - 모션: 구동 토크/힘, 동력 [W]
+  - 힘 요소: 변형·힘 (스프링 길이·힘, 접촉 침투량·수직력·마찰력 등)
+  - 마커: 위치·속도·가속도
+  - 에너지: 운동·위치(중력)·탄성·합계 [J], 구속 오차
+
+| 파일 | 내용 |
+|---|---|
+| `report.md` | 모델·점검 결과·주요 최대/최소값 보고서 (그림 포함) |
+| `summary.json` | 질량특성, 자유도/중복구속, 정적평형 결과, 채널별 최대·최소와 발생 시각 |
+| `results.csv` | 모든 채널의 시간이력 |
+| `part_*.png` `joint_*.png` `motion_*.png` `force_*.png` `marker_*.png` `energy.png` | 그래프 |
+| `model.png` `trajectories.png` `animation.gif` | 모델 그림, 마커·CM 궤적, 애니메이션 |
+| `vtk/mbd.pvd` | ParaView 애니메이션 (부품 표면 + 부품 이름) |
+
+### 검증 (`tests/test_mbd.py`, 해석해 비교)
+
+| 항목 | 기준 | 결과 |
+|---|---|---|
+| 단진자 30° 주기 | 타원적분 해 | 오차 < 1e-5 (실제 ~1e-7) |
+| 단진자 최대 핀 반력 | mg(3 − 2cos θ₀) | 1e-4 이내 |
+| STEP 막대 질량특성 | 직육면체 해석값 | 기계 정밀도 |
+| STEP 막대 물리진자 (90° 진폭) | 타원적분 해 | 1e-4 이내 |
+| 슬라이더-크랭크 변위 | r cosθ + √(l² − r² sin²θ) | 1e-3 mm 이내 (실제 2e-5 mm) |
+| 슬라이더-크랭크 자유도/중복구속 | 자유도 0, Gruebler −3, 중복 3개 | 일치 (Adams 와 동일한 판정) |
+| 모터 일 = 에너지 변화 | ∫P dt = ΔE, P = dE/dt | 일치 |
+| 스프링-질량 | 주기 2π√(m/k), 정적 처짐 mg/k | 1e-4 / 1e-6 |
+| 회전 스프링 + 조인트 초기속도 | ω = √(kt/J), 진폭 ω₀/ω | 1e-4 |
+| 자유 회전체 (중간축 불안정) | 에너지·각운동량 보존, 뒤집힘 발생 | 보존 1e-6 |
+| 미끄러지며 구르는 공 | 최종 속도 5/7 v₀, v = Rω, 정지 침투량 (mg/k)^(1/e) | 0.2% / 1% |
+| 포물선 운동, 부싱 정적평형, 조인트별 자유도 | 해석해 | 일치 |
+
+### 한계
+
+- 강체만 (유연체·모달 중립파일 미지원), 조인트 마찰·백래시 없음, 기어/커플러/캠 미지원.
+- 접촉은 구-평면·구-구만 (일반 메시 대 메시 접촉 미지원). 접촉 부위는 구로 근사해 입력합니다.
+- 회전 스프링·회전 모션의 각도는 ±180° 범위로 측정됩니다 (모션은 연속 회전 가능, 회전 스프링은 반 바퀴 이내에서 사용).
+- 각 부품의 몸체 좌표축은 조립 시 전역축과 같게 둡니다 (출력 오일러각은 초기 자세 기준 회전).
+
+# 유한요소 구조 동역학 — `dynfem run`
 
 ## 설치
 
@@ -136,6 +291,8 @@ ParaView 에서 `Warp By Vector`(displacement) 로 변형 형상을 볼 수 있�
 ```bash
 cd examples/cantilever && dynfem run cantilever.yaml   # 외팔보 검증 예제 (~1분)
 cd examples/bracket    && dynfem run bracket.yaml      # L-브래킷 충격·진동 예제 (~1.5분)
+cd examples/mbd_slider_crank  && dynfem mbd slider_crank.yaml   # MBD: 모터 구동 슬라이더-크랭크 (~40초)
+cd examples/mbd_bouncing_ball && dynfem mbd ball.yaml           # MBD: 튀면서 구르는 공 (접촉·마찰, ~20초)
 python examples/make_examples.py                       # 예제 STEP 재생성
 ```
 
@@ -143,7 +300,7 @@ python examples/make_examples.py                       # 예제 STEP 재생성
 
 ## 검증
 
-`pytest -q tests` (21개, 약 10초) — 해석해와 비교:
+`pytest -q tests` (FEM 21개 + MBD 11개, 약 45초) — FEM 항목:
 
 | 항목 | 기준 | 결과 |
 |---|---|---|
@@ -174,7 +331,7 @@ python examples/make_examples.py                       # 예제 STEP 재생성
 
 ```
 dynfem/
-├─ __main__.py   CLI (inspect / template / run)
+├─ __main__.py   CLI (inspect / template / run / mbd-template / mbd)
 ├─ config.py     입력 파일 로드·검증, 재료 라이브러리, 템플릿
 ├─ geometry.py   STEP 불러오기, 면 정보, gmsh 메시 생성
 ├─ elements.py   사면체/삼각형 형상함수, 적분점
@@ -183,5 +340,15 @@ dynfem/
 ├─ timefunc.py   하중 시간함수
 ├─ solvers.py    정적, 고유치(shift-invert), Newmark(직접/모드), 조화응답, CHOLMOD/SuperLU
 ├─ output.py     VTU/PVD, CSV, 3D 형상 그림, 그래프, GIF
-└─ run.py        전체 해석 흐름, 결과 기록, 보고서
+├─ run.py        전체 해석 흐름, 결과 기록, 보고서
+└─ mbd/          다물체 강체 동역학
+   ├─ expr.py         Adams 함수식 파서 (안전한 AST), 자동미분(Jet)으로 f, f', f''
+   ├─ rigid.py        단위, 쿼터니언, 부품·마커·상태
+   ├─ constraints.py  조인트/프리미티브/모션 구속식 (값, 야코비안, 가속도항)
+   ├─ forces.py       스프링, 회전스프링, 부싱, SFORCE, 벡터 힘/토크, 접촉
+   ├─ system.py       운동방정식, 모델 점검, 조립, 정적평형, 시간적분, 반력·에너지
+   ├─ model.py        입력 → 모델 (STEP 질량특성)
+   ├─ run.py          해석 흐름, 채널 기록, summary
+   ├─ post.py         CSV, 그래프, 애니메이션, VTU/PVD, 보고서
+   └─ template.py     입력 템플릿
 ```
