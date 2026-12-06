@@ -110,7 +110,7 @@ res = run_analysis(cfg)                    # res.primary["coef"]["right_wing"]["
 | | `altitude` | ISA 고도 [m]. `temperature`, `pressure`, `density`, `viscosity` 로 직접 지정 가능 |
 | | `alpha`, `beta` | 받음각·옆미끄럼각 [deg] (`alpha` 에서 상세 그림) |
 | | `alpha_sweep` | 받음각 리스트 → 스윕 그래프 |
-| `reference` | `area`, `chord`, `span`, `moment_center` | 기준 면적·시위·스팬·모멘트 기준점 (생략 시 형상에서 추정) |
+| `reference` | `area`, `chord`, `span`, `moment_center` | 기준 면적·시위·스팬·모멘트 기준점 (생략 시 형상에서 추정). `area: frontal` = 정면 투영 면적 (자동차), `planform` = 위 투영 (기본) |
 | **해석** `analysis` | `method` | `auto` (M<0.85 패널법, M≥1.2 수정 Newton) / `panel` / `newtonian` |
 | | `lifting` | 날카로운 뒷전에서 Kutta 조건 + 후류 |
 | | `te_max_wedge_deg` | 이 각보다 뾰족한 하류 모서리를 뒷전으로 판정 |
@@ -120,6 +120,8 @@ res = run_analysis(cfg)                    # res.primary["coef"]["right_wing"]["
 | | `compressibility` | `karman-tsien` / `prandtl-glauert` / `none` |
 | | `viscous`, `transition_re` | 표면마찰 on/off, 천이 Re_x (0 = 완전 난류) |
 | | `newtonian_shadow` | 그늘면 Cp: `zero` / `vacuum` (-1/M²) |
+| | `ground` | `{enabled, z}` 지면 효과 (움직이는 지면, 영상법). α = 0° 에서만 |
+| | `base_pressure` | `{enabled, cp, max_angle_deg}` 뒤를 향한 면에 경험적 박리 후류 Cp 지정 |
 | `roi` | (목록) | 아래 참고 |
 | `output` | `dir`, `dpi`, `show`, `plots` | 출력 폴더, 해상도, 창 띄우기, 그릴 그림 |
 | | `sections` | `{roi, axis: x|y|z, positions: [...]}` 단면 Cp |
@@ -157,6 +159,46 @@ ROI 이름은 영문을 권장합니다 (그림에 한글을 쓰려면 NanumGoth
 
 모멘트 부호: Cl(롤) 오른쪽 날개 내려가면 +, Cm(피치) 기수 들면 +, Cn(요) 기수 오른쪽이면 +.
 
+## 자동차 등 날개가 아닌 형상
+
+닫힌 솔리드라면 형상 종류는 상관없습니다 (자동차, 기차, 건물, 드론 동체 …). 자동차는 다음처럼 설정합니다.
+GUI 에서는 ④ 해석 설정 탭의 **[자동차 설정 적용]** 버튼이 아래 값을 한 번에 넣어 줍니다.
+
+```yaml
+reference: {area: frontal}          # 정면 투영 면적 기준 CD
+flow:      {velocity: 33.3, alpha: 0}
+analysis:
+  method: panel
+  lifting: false                    # 날카로운 뒷전/후류 없음
+  transition_re: 1.0e+5
+  ground: {enabled: true, z: 0.0}   # 지면 z (형상 최저점보다 아래)
+  base_pressure: {enabled: true, cp: -0.2, max_angle_deg: 30}
+```
+
+```bash
+python examples/make_car_step.py          # ahmed_25.step, car.step 생성 (gmsh)
+python run_aero.py examples/ahmed_body.yaml
+python run_aero.py examples/car.yaml
+```
+
+| 예제 | 결과 (정면 면적 기준) | 참고 |
+|---|---|---|
+| Ahmed body, 뒤 경사 25°, 40 m/s (4320 패널) | CD = 0.307 (압력 0.247 + 마찰 0.060) | 풍동 CD ≈ 0.285 (Ahmed 1984) |
+| 　└ 영역별 | 경사면 0.145, 뒷면 0.135, 앞 −0.018 | |
+| 세단형 차체 (바퀴 없음), 120 km/h (6200 패널) | CD = 0.267, CL = −0.56 | 실차 CD 0.25 ~ 0.35 |
+
+`examples/results/ahmed_body/`, `examples/results/car/` 에 그림이 있습니다.
+
+**자동차 해석의 한계 (중요)**
+- 패널법은 퍼텐셜 유동이라 **박리를 계산하지 못합니다.** 자동차 항력의 대부분은 뒤쪽 박리 후류의 낮은 압력(압력항력)인데,
+  이것을 `base_pressure` 의 경험값 Cp 로 대신합니다. 그래서 **CD 는 이 값에 직접 좌우됩니다**
+  (Ahmed body: 후면 Cp −0.13 → CD ≈ 0.26, −0.2 → 0.31, −0.3 → 0.37). 후면 모델을 끄면 뭉툭한 뒷면에서 압력이 비물리적으로 회복되어 Ahmed body 압력항력이 −0.35 로 나옵니다(의미 없음).
+- 경사 뒷유리·트렁크의 C-필러 와류, 휠 하우스, 바퀴 회전, 냉각 유동, 바닥 요철은 모델링하지 않습니다.
+- **양력(CL)은 신뢰하기 어렵습니다.** 매끈한 바닥과 움직이는 지면에서 바닥 아래 흐름이 실제보다 빨라져 다운포스가 과대 예측됩니다
+  (Ahmed body 풍동 CL ≈ +0.3, 계산 −0.23). 앞부분·지붕·앞유리의 Cp 분포, 형상 변경에 따른 상대 비교는 유용합니다.
+- 지면 효과는 받음각 0° 에서만 정확합니다 (영상법). 바퀴가 지면에 닿는 형상은 바퀴를 조금 띄우세요.
+- 정량적인 항력·양력이 필요하면 RANS/LES CFD (OpenFOAM 등)가 필요합니다.
+
 ## 해석 방법과 한계
 
 **소스-더블릿 패널법 (아음속, M < ~0.7)** — Morino/Dirichlet 정식화, 상수 강도 삼각형 패널.
@@ -175,6 +217,8 @@ ROI 이름은 영문을 권장합니다 (그림에 한글을 쓰려면 NanumGoth
 | 구 퍼텐셜 유동 Cp = 1 − 9/4 sin²θ (2266 패널) | RMS 오차 0.006, 합력 ≈ 0 |
 | NACA0012 직사각형 날개 AR 6, α = 5° | CL 0.38 ~ 0.44 (패널 수에 따라), 이론 0.37 ~ 0.40, Oswald e ≈ 1.0 |
 | M = 8 구, 수정 Newton법 | CD 0.9125 (이론 0.9137) |
+| 지면 위 구 (영상법) vs 거울상 구 2개 | 힘 차이 0.1 %, Cp RMS 차이 2e-5 |
+| Ahmed body 25° (지면 + 후면 Cp −0.2) | CD 0.307 (풍동 0.285) |
 
 주의할 점:
 - **닫힌 솔리드**여야 합니다. 열린 면, 두께 없는 판(shell)은 패널법이 맞지 않습니다 (`heal: true` 시도).

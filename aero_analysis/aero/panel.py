@@ -192,6 +192,15 @@ class PanelSolver:
         log(f"  영향계수 행렬 계산 ({N}×{N}, {'numba' if HAVE_NUMBA else 'numpy'}, "
             f"메모리 ~{8 * N * N / 2**20:.0f} MB) ...")
         A, Bn = surface_matrices(mesh.centroid, mesh.verts, mesh.normal, influence, _chunks)
+        self.ground = ground_z(cfg)
+        if self.ground is not None:
+            # 지면 = 거울면 (영상법, 지면이 자유류와 같은 속도로 움직이는 조건)
+            log(f"  지면 효과: z = {self.ground:g} m 에 거울상 물체 추가")
+            Ai, Bi = surface_matrices(self.mirror(mesh.centroid), mesh.verts, mesh.normal, influence,
+                                      _chunks, self_diag=False)
+            A += Ai
+            Bn += Bi
+            del Ai
         self.A, self.Bn = A, Bn
         self.te_nodes, self.te_tris = find_trailing_edges(mesh, cfg)
         log(f"  뒷전 모서리 {len(self.te_nodes)}개" +
@@ -210,6 +219,11 @@ class PanelSolver:
         self.wA = mesh.nodes[self.te_nodes[:, 0]]
         self.wB = mesh.nodes[self.te_nodes[:, 1]]
         self.wT = self.te_tris
+
+    def mirror(self, P):
+        Q = np.array(P, float, copy=True)
+        Q[:, 2] = 2.0 * self.ground - Q[:, 2]
+        return Q
 
     def wake_dir(self, vhat):
         mode = self.cfg["analysis"].get("wake_direction", "body")
@@ -232,6 +246,8 @@ class PanelSolver:
                               shape=(K, m.n))
             for sl in _chunks(m.n, K):
                 om, _ = influence(m.centroid[sl], wv, wn, want_source=False)
+                if self.ground is not None:
+                    om += influence(self.mirror(m.centroid[sl]), wv, wn, want_source=False)[0]
                 A[sl] += (W.T @ om.T).T       # μ_w = μ_upper - μ_lower
         self._lu = sla.lu_factor(A, overwrite_a=True, check_finite=False)
         self._lu_key = key
@@ -240,6 +256,9 @@ class PanelSolver:
     def solve(self, vhat):
         """단위 자유류 vhat에 대한 표면 속도(무차원)와 비압축 Cp."""
         m = self.mesh
+        if self.ground is not None and abs(vhat[2]) > 1e-9:
+            raise ValueError("지면 효과(ground)는 자유류가 지면과 평행할 때(α = 0)만 쓸 수 있습니다. "
+                             "자동차 자세(피치)는 STEP 형상을 돌려서 넣어 주세요.")
         wdir = self.wake_dir(vhat)
         lu = self._factor(wdir)
         rhs = -self.Bn @ vhat                     # Σ S_ij σ_j,  σ = -V̂·n
@@ -302,6 +321,12 @@ def trefftz(mesh, A3, B3, tris, mu, vhat, wdir=None):
     nL = n2 @ np.array([eL @ e1, eL @ e2])
     L = 2.0 * np.sum(g * nL * ds)
     return float(Di), float(L)
+
+
+def ground_z(cfg):
+    """analysis.ground 설정 → 지면 z [m] 또는 None."""
+    g = cfg["analysis"].get("ground") or {}
+    return float(g.get("z", 0.0)) if g.get("enabled") else None
 
 
 def compressibility(cp0, M, gamma, mode):

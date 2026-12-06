@@ -78,6 +78,19 @@ def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, canc
         f"q={state['q']:.1f} Pa, Re/m={state['rho'] * state['V'] / state['mu']:.3e}")
     log(f"  기준값: S={ref['area']:.4g} m², c={ref['chord']:.4g} m, b={ref['span']:.4g} m, "
         f"모멘트 기준점={np.round(ref['moment_center'], 4).tolist()}")
+    gz = panel.ground_z(cfg)
+    if gz is not None:
+        zmin = float(mesh.nodes[:, 2].min())
+        log(f"  지면 z = {gz:g} m, 형상 최저점 z = {zmin:.4g} m (지상고 {zmin - gz:.4g} m)")
+        if zmin <= gz:
+            raise ValueError(f"형상이 지면(z = {gz:g} m)에 닿거나 아래로 내려갑니다 (최저 z = {zmin:.4g} m). "
+                             "바퀴가 지면에 닿는 형상은 바퀴를 조금 띄우거나 지면 z 를 낮추세요.")
+        if zmin - gz < 1.5 * mesh.size:
+            log(f"  [주의] 지상고({zmin - gz:.3g} m)가 패널 크기({mesh.size:.3g} m)에 비해 작습니다. "
+                "바닥면 ROI 에 mesh_size 를 작게 주세요.")
+        if method == "newtonian":
+            log("  [주의] 수정 Newton법에서는 지면 효과를 고려하지 않습니다.")
+    bp = cfg["analysis"].get("base_pressure") or {}
     masks = {"total": np.ones(mesh.n, bool)}
     masks.update(roi_mod.select_all(mesh, cfg["roi"], log))
     for k, m in masks.items():
@@ -103,8 +116,20 @@ def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, canc
             cp = panel.compressibility(cp0, state["M"], state["gamma"], a_cfg["compressibility"])
         else:
             V, cp, _ = newtonian.solve(mesh, vhat, state["M"], state["gamma"], a_cfg["newtonian_shadow"])
+        base_mask = None
+        if bp.get("enabled"):
+            # 뒤를 향한 면 (법선과 자유류 사이 각 < max_angle) = 박리 후류 → 경험적 Cp
+            base_mask = mesh.normal @ vhat > np.cos(np.radians(bp.get("max_angle_deg", 30.0)))
+            cp = cp.copy()
+            cp[base_mask] = float(bp.get("cp", -0.2))
+            if ia == 0:
+                log(f"  경험적 후면 압력: 뒤를 향한 패널 {base_mask.sum()}개 "
+                    f"(면적 {mesh.area[base_mask].sum():.4g} m²) 에 Cp = {bp.get('cp', -0.2)}")
         if a_cfg["viscous"]:
             tau, cf, rex = viscous.skin_friction(mesh, vhat, V, state, a_cfg["transition_re"])
+            if base_mask is not None:          # 박리 영역에는 벽 마찰이 거의 없음
+                tau[base_mask] = 0.0
+                cf = np.where(base_mask, 0.0, cf)
         else:
             tau, cf, rex = None, np.zeros(mesh.n), np.zeros(mesh.n)
         Fp, Ff = loads.panel_forces(mesh, cp, tau, state["q"])
@@ -114,7 +139,7 @@ def run_analysis(cfg, log=print, make_plots=True, mesh=None, progress=None, canc
             if m.any():
                 coef[k].update(cp_min=float(cp[m].min()), cp_max=float(cp[m].max()),
                                cp_mean=float((cp[m] * mesh.area[m]).sum() / mesh.area[m].sum()))
-        if method == "panel" and len(solver.te_nodes):
+        if method == "panel" and len(solver.te_nodes) and gz is None:
             beta_pg = np.sqrt(max(1 - state["M"] ** 2, 1e-6))
             Di, Lt = panel.trefftz(mesh, solver.wA, solver.wB, solver.wT, solver.last_mu, vhat,
                                    solver.last_wdir)

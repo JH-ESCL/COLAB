@@ -91,6 +91,8 @@ def _surface(ax, mesh, values, mask, cmap, norm, view=(25, -125), outline=None, 
                 ax.add_collection3d(Line3DCollection(seg, colors=col, linewidths=1.6))
     pts = mesh.verts[sel].reshape(-1, 3)
     lo, hi = pts.min(0), pts.max(0)
+    pad = np.maximum(0.02 * (hi - lo).max() - (hi - lo), 0) / 2      # 납작한 ROI(평면) 축 범위 확보
+    lo, hi = lo - pad, hi + pad
     ctr, rng = (lo + hi) / 2, np.maximum(hi - lo, 1e-9)
     ax.set_xlim(lo[0], hi[0]), ax.set_ylim(lo[1], hi[1]), ax.set_zlim(lo[2], hi[2])
     ax.set_box_aspect(np.maximum(rng, 0.12 * rng.max()))
