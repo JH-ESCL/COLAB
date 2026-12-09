@@ -52,3 +52,6 @@ GitHub Actions의 **Build EmailWriter.exe** 워크플로가 Windows에서 PyInst
 ```bash
 pip install pyinstaller && pyinstaller --onefile --windowed --name EmailWriter app.py
 ```
+
+---
+제작: SJH

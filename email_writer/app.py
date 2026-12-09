@@ -55,6 +55,8 @@ def save_config(cfg: dict) -> None:
         pass
 
 
+AUTHOR = "SJH"  # 제작자
+
 class EmailWriterApp:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -64,7 +66,7 @@ class EmailWriterApp:
         self.stop_flag = threading.Event()
         self.raw_output = ""
 
-        root.title("메일 다듬기 — Local LLM Email Writer")
+        root.title(f"메일 다듬기 — Local LLM Email Writer  ·  제작: {AUTHOR}")
         root.geometry("1100x760")
         root.minsize(820, 600)
         self._setup_style()
@@ -140,7 +142,7 @@ class EmailWriterApp:
 
         left = ttk.Frame(panes)
         ttk.Label(left, text="대충 적은 내용", style="Title.TLabel").pack(anchor="w")
-        self.input_text = ScrolledText(left, wrap="word", font=("TkDefaultFont", 11), undo=True,
+        self.input_text = ScrolledText(left, height=8, wrap="word", font=("TkDefaultFont", 11), undo=True,
                                        relief="solid", borderwidth=1)
         self.input_text.pack(fill="both", expand=True, pady=(4, 4))
         ttk.Label(left, text="추가 요청 (선택, 예: 3문단 이내, 일정 재확인 강조)").pack(anchor="w")
@@ -165,7 +167,7 @@ class EmailWriterApp:
         self.subject_var = tk.StringVar()
         ttk.Entry(subj, textvariable=self.subject_var, font=("TkDefaultFont", 11)).pack(
             side="left", fill="x", expand=True, padx=(6, 0))
-        self.output_text = ScrolledText(right, wrap="word", font=("TkDefaultFont", 11), undo=True,
+        self.output_text = ScrolledText(right, height=8, wrap="word", font=("TkDefaultFont", 11), undo=True,
                                         relief="solid", borderwidth=1)
         self.output_text.pack(fill="both", expand=True)
         rbtns = ttk.Frame(right)
@@ -176,7 +178,10 @@ class EmailWriterApp:
         panes.add(right, weight=1)
 
         self.status_var = tk.StringVar(value="준비됨 — 서버 주소/키/모델을 입력하고 메모를 적어주세요.")
-        ttk.Label(outer, textvariable=self.status_var, style="Status.TLabel").pack(anchor="w", pady=(8, 0))
+        bottom = ttk.Frame(outer)
+        bottom.pack(side="bottom", fill="x", pady=(8, 0), before=panes)
+        ttk.Label(bottom, text=f"제작: {AUTHOR}", style="Status.TLabel").pack(side="right")
+        ttk.Label(bottom, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
         self.root.bind_all("<Control-Return>", lambda e: (self.generate(), "break")[1])
 

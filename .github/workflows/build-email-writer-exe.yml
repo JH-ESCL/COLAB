@@ -33,7 +33,7 @@ jobs:
         run: python -m pip install pyinstaller
 
       - name: Build exe
-        run: python -m PyInstaller --onefile --windowed --name EmailWriter app.py
+        run: python -m PyInstaller --onefile --windowed --name EmailWriter --version-file version_info.txt app.py
 
       - name: Smoke test (launch window, auto-close)
         shell: pwsh
