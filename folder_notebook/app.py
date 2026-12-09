@@ -113,10 +113,30 @@ class App:
 
     # ================================================================ 공통
     def _style(self):
-        fonts = theme.apply(self.root)
+        mode = self.cfg.get("theme") or ("dark" if theme.system_prefers_dark() else "light")
+        fonts = theme.apply(self.root, mode)
         self.font = fonts["body"]
         self.font_b = fonts["body_b"]
         self.font_big = fonts["h1"]
+
+    def toggle_theme(self):
+        mode = "light" if theme.MODE == "dark" else "dark"
+        theme.set_mode(self.root, mode)
+        self.cfg["theme"] = mode
+        save_config(self.cfg)
+        self._sync_theme_buttons()
+
+    def _theme_button(self, parent, style="Ghost.TButton"):
+        b = ttk.Button(parent, style=style, command=self.toggle_theme)
+        self._theme_btns = getattr(self, "_theme_btns", []) + [b]
+        self._sync_theme_buttons()
+        return b
+
+    def _sync_theme_buttons(self):
+        label = "☀ 라이트 모드" if theme.MODE == "dark" else "🌙 다크 모드"
+        for b in getattr(self, "_theme_btns", []):
+            if b.winfo_exists():
+                b.configure(text=label)
 
     def _bg(self, fn, *args):
         t = threading.Thread(target=fn, args=args, daemon=True)
@@ -195,6 +215,7 @@ class App:
         ttk.Label(box, textvariable=self.login_status, style="Card.Muted.TLabel", wraplength=560).grid(
             row=20, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(f, text=f"제작: {AUTHOR}", style="Muted.TLabel").place(relx=1.0, rely=1.0, anchor="se")
+        self._theme_button(f, style="TButton").place(relx=1.0, rely=0.0, anchor="ne")
         self.root.bind("<Return>", lambda e: self.connect() if self.login_frame.winfo_ismapped() else None)
         return f
 
@@ -303,6 +324,7 @@ class App:
         self.folder_label = tk.StringVar(value="폴더를 선택하세요")
         ttk.Label(bar, textvariable=self.folder_label, style="Card.Field.TLabel").pack(side="left", padx=14)
         ttk.Button(bar, text="연결 설정", style="Ghost.TButton", command=self.back_to_login).pack(side="right")
+        self._theme_button(bar).pack(side="right")
         self.conn_label = tk.StringVar()
         ttk.Label(bar, textvariable=self.conn_label, style="Badge.TLabel").pack(side="right", padx=10)
         ttk.Separator(f).pack(fill="x")
@@ -361,9 +383,11 @@ class App:
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.tree.tag_configure("drm", foreground=theme.DRM)
-        self.tree.tag_configure("stale", foreground=theme.WARN)
-        self.tree.tag_configure("muted", foreground=theme.FAINT)
+        @theme.on_change
+        def _tree_colors():
+            self.tree.tag_configure("drm", foreground=theme.DRM)
+            self.tree.tag_configure("stale", foreground=theme.WARN)
+            self.tree.tag_configure("muted", foreground=theme.FAINT)
         self.tree.bind("<Double-1>", self._on_tree_double)
         self.tree.bind("<Button-1>", self._on_tree_click, add="+")
         self.tree.bind("<Button-3>", self._on_tree_menu)
@@ -593,12 +617,15 @@ class App:
         theme.style_text(self.chat, subtle=True, pad=(16, 12))
         self.chat.pack(fill="both", expand=True, pady=(10, 10))
         F = theme.FONTS
-        self.chat.tag_configure("q", foreground=theme.ACCENT, font=F["text_b"], spacing1=16, spacing3=4)
-        self.chat.tag_configure("a", foreground=theme.TEXT, spacing1=4, spacing3=2, lmargin1=2, lmargin2=2)
-        self.chat.tag_configure("cite", foreground=theme.ACCENT, font=F["small_b"])
-        self.chat.tag_configure("src", foreground=theme.MUTED, font=F["small"], spacing1=4)
-        self.chat.tag_configure("srclink", foreground=theme.ACCENT, font=F["small"], underline=True)
-        self.chat.tag_configure("hint", foreground=theme.MUTED, spacing1=3)
+
+        @theme.on_change
+        def _chat_colors():
+            self.chat.tag_configure("q", foreground=theme.ACCENT, font=F["text_b"], spacing1=16, spacing3=4)
+            self.chat.tag_configure("a", foreground=theme.TEXT, spacing1=4, spacing3=2, lmargin1=2, lmargin2=2)
+            self.chat.tag_configure("cite", foreground=theme.ACCENT, font=F["small_b"])
+            self.chat.tag_configure("src", foreground=theme.MUTED, font=F["small"], spacing1=4)
+            self.chat.tag_configure("srclink", foreground=theme.ACCENT, font=F["small"], underline=True)
+            self.chat.tag_configure("hint", foreground=theme.MUTED, spacing1=3)
         self._chat_insert("폴더를 열면 안의 문서를 읽어 색인합니다. 그다음 질문하면 문서 내용을 근거로 출처 번호와 함께 답합니다.\n"
                           "예) \"3분기 예산 얼마였지?\", \"A사 계약 언제 만료돼?\", \"이 폴더 문서들 요약해줘\"\n"
                           "자료 만들기: 위 [마인드맵][인포그래픽][보고서][슬라이드] 버튼, 또는 \"예산 내용을 슬라이드로 만들어줘\"처럼 요청\n", "hint")
@@ -871,7 +898,8 @@ class App:
         self.viewer = ScrolledText(f, wrap="word", state="disabled")
         theme.style_text(self.viewer, subtle=True, font=theme.FONTS["body"], pad=(12, 10))
         self.viewer.pack(fill="both", expand=True, pady=(6, 10))
-        self.viewer.tag_configure("loc", foreground=theme.ACCENT, font=theme.FONTS["small_b"], spacing1=10)
+        theme.on_change(lambda: self.viewer.tag_configure("loc", foreground=theme.ACCENT,
+                                                           font=theme.FONTS["small_b"], spacing1=10))
         b = ttk.Frame(f, style="Plain.TFrame")
         b.pack(fill="x")
         self.view_rel = None

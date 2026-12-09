@@ -75,6 +75,20 @@ class TestGUI(unittest.TestCase):
             self.pump(lambda: False, 0.5)
             subprocess.run(["import", "-window", "root", "-crop", "1100x760+0+0", shot], check=True)
 
+        # 다크 모드 전환: 이미 쓴 글 상자도 다시 칠해지고 설정에 저장된다
+        import theme
+        before = theme.MODE
+        a.toggle_theme()
+        self.assertNotEqual(theme.MODE, before)
+        self.assertEqual(str(a.output_text.cget("background")).lower(), theme.SUBTLE.lower())
+        self.assertEqual(appmod.load_config()["theme"], theme.MODE)
+        if shot and theme.MODE == "dark":
+            self.pump(lambda: False, 0.5)
+            subprocess.run(["import", "-window", "root", "-crop", "1100x760+0+0",
+                            shot.replace(".png", "_dark.png")], check=True)
+        a.toggle_theme()
+        self.assertEqual(theme.MODE, before)
+
     def test_wrong_key_shows_error(self):
         a = self.app
         a.url_var.set(self.url)

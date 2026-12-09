@@ -77,7 +77,18 @@ class EmailWriterApp:
 
     # ---------- UI ----------
     def _setup_style(self):
-        self.fonts = theme.apply(self.root)
+        mode = self.cfg.get("theme") or ("dark" if theme.system_prefers_dark() else "light")
+        self.fonts = theme.apply(self.root, mode)
+
+    def toggle_theme(self):
+        theme.set_mode(self.root, "light" if theme.MODE == "dark" else "dark")
+        self.cfg["theme"] = theme.MODE
+        save_config(self._collect_cfg())
+        self.theme_btn.configure(text=self._theme_label())
+
+    @staticmethod
+    def _theme_label() -> str:
+        return "☀ 라이트 모드" if theme.MODE == "dark" else "🌙 다크 모드"
 
     def _build(self):
         F = theme.FONTS
@@ -90,6 +101,8 @@ class EmailWriterApp:
         ttk.Label(bar, text="대충 적은 메모를 깔끔한 이메일로 — 로컬 LLM", style="Card.Muted.TLabel").pack(
             side="left", padx=12)
         ttk.Label(bar, text=f"제작: {AUTHOR}", style="Card.Muted.TLabel").pack(side="right")
+        self.theme_btn = ttk.Button(bar, text=self._theme_label(), style="Ghost.TButton", command=self.toggle_theme)
+        self.theme_btn.pack(side="right", padx=(0, 12))
         ttk.Separator(self.root).pack(fill="x")
 
         outer = ttk.Frame(self.root, padding=(14, 12, 14, 10))
@@ -215,6 +228,7 @@ class EmailWriterApp:
             "language": self.lang_var.get(),
             "sender": self.sender_var.get().strip(),
             "temperature": self.cfg.get("temperature", 0.4),
+            "theme": theme.MODE,
         }
 
     def _run_bg(self, fn):

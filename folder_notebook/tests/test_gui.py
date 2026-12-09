@@ -132,6 +132,19 @@ class TestGUI(unittest.TestCase):
         self.assertNotIn("<think>", chat)
         shot("3_answer.png", self.root)
 
+        # 다크 모드 전환: 이미 만든 위젯도 다시 칠해지고, 설정에 저장된다
+        import theme
+        before = theme.MODE
+        a.toggle_theme()
+        self.assertNotEqual(theme.MODE, before)
+        self.assertEqual(str(a.chat.cget("background")).lower(), theme.SUBTLE.lower())
+        self.assertEqual(str(a.chat.tag_cget("a", "foreground")).lower(), theme.TEXT.lower())
+        self.assertEqual(appmod.load_config()["theme"], theme.MODE)
+        if theme.MODE == "dark":
+            shot("3_answer_dark.png", self.root)
+            a.toggle_theme()
+            self.assertEqual(theme.MODE, "light")
+
         # 필터: DRM 메모 없음
         a.filter_var.set("DRM · 메모 없음")
         a.refresh_tree()
