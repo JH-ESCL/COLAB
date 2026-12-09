@@ -95,6 +95,7 @@
             <option value="auto">모두 자동</option>
           </select>
           <select id="c-model" title="모델"></select>
+          <button class="btn small-btn" id="c-panel-btn" title="미리보기·파일·터미널" hidden>🖥 미리보기</button>
         </header>
         <div id="c-scroll">
           <div id="c-empty" class="empty">
@@ -125,6 +126,30 @@
           <div class="foot-note">AI가 만든 코드는 실행 전에 확인하세요. 변경은 작업마다 ‘되돌리기’로 취소할 수 있습니다.</div>
         </div>
       </div>
+      <aside id="c-panel" class="panel" hidden>
+        <div class="p-resize" id="p-resize" title="끌어서 너비 조절"></div>
+        <div class="p-head">
+          <div class="seg2"><button data-p="view" class="on">미리보기</button><button data-p="files">파일</button></div>
+          <span id="p-name" class="p-name"></span>
+          <div class="spacer"></div>
+          <button class="btn small-btn primary" id="p-run" hidden>▶ 실행</button>
+          <button class="icon-btn" id="p-reload" title="새로고침">⟳</button>
+          <button class="icon-btn" id="p-open" title="기본 프로그램으로 열기">↗</button>
+          <button class="icon-btn" id="p-close" title="닫기">✕</button>
+        </div>
+        <div id="p-view" class="p-body"><div class="p-empty">AI가 만든 결과물(HTML·그림·차트·표·문서)이 여기에 나타납니다.<br>‘파일’에서 골라 볼 수도 있습니다.</div></div>
+        <div id="p-files" class="p-body" hidden>
+          <input class="search" id="p-filter" placeholder="파일 이름으로 찾기">
+          <div id="p-list"></div>
+        </div>
+        <div class="term">
+          <div class="t-head"><span>🖥 터미널</span><span class="muted small" id="t-status"></span><div class="spacer"></div>
+            <button class="icon-btn" id="t-clear" title="지우기">⌫</button><button class="icon-btn" id="t-toggle" title="접기/펴기">▾</button></div>
+          <pre id="t-out" class="t-out"></pre>
+          <div class="t-row"><span class="t-prompt">&gt;</span><input id="t-in" placeholder="명령 실행 (예: python main.py, dir, git status)">
+            <button class="btn small-btn" id="t-go">실행</button><button class="btn small-btn" id="t-stop" hidden>■ 멈춤</button></div>
+        </div>
+      </aside>
     </section>
 
     <div id="app-views"></div>

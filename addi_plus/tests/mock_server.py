@@ -32,6 +32,18 @@ def agent_reply(msgs: list) -> tuple[str, object]:
         plan = [("read_file", {"path": "hello.py"}),
                 ("edit_file", {"path": "hello.py", "old_string": 'print("안녕 ADDi+")', "new_string": 'print("반가워요")'})]
         done = "인사말을 고쳤습니다."
+    elif "차트" in task:
+        script = ("rows=[('1분기',12),('2분기',15),('3분기',18),('4분기',22)]\n"
+                  "bars=''.join(f\"<rect x='{40+i*90}' y='{220-v*8}' width='60' height='{v*8}' fill='#5b4cf0'/>"
+                  "<text x='{70+i*90}' y='245' text-anchor='middle'>{n}</text>"
+                  "<text x='{70+i*90}' y='{212-v*8}' text-anchor='middle'>{v}억</text>\" for i,(n,v) in enumerate(rows))\n"
+                  "open('chart.html','w',encoding='utf-8').write(\"<meta charset=utf-8><body style='font-family:sans-serif'>"
+                  "<h2>분기별 매출</h2><svg width='420' height='260'>\"+bars+\"</svg></body>\")\n"
+                  "open('sales.csv','w',encoding='utf-8').write('분기,매출\\n'+'\\n'.join(f'{n},{v}' for n,v in rows))\n"
+                  "print('chart.html, sales.csv 저장')\n")
+        plan = [("write_file", {"path": "make_chart.py", "content": script}),
+                ("run_command", {"command": "python make_chart.py"})]
+        done = "분기별 매출 차트를 `chart.html`로 만들었습니다. 오른쪽 미리보기에서 확인하세요."
     elif "밖" in task:
         plan = [("read_file", {"path": "../secret.txt"})]
         done = "작업 폴더 밖은 읽을 수 없습니다."

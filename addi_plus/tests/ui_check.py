@@ -98,7 +98,7 @@ def main():
         # HTML 앱 추가 → 탭 → 브리지 → 삭제
         pg.click("#btn-addapp")
         pg.set_input_files("#app-file", str(app_html))
-        assert pg.input_value("#app-name") == "단위 변환기"
+        pg.wait_for_function("document.querySelector('#app-name').value === '단위 변환기'")
         pg.click("#app-save")
         pg.wait_for_selector(".tab.on .nm:text('단위 변환기')")
         fr = pg.frame_locator(".view.on iframe")
@@ -142,6 +142,36 @@ def main():
         pg.click(".turn-bar .btn")
         pg.wait_for_selector(".notice:text('되돌림')")
         assert not (ws / "hello.py").exists()
+
+        # 실행 결과 미리보기: 차트 만들기(모두 자동) → 패널에 chart.html 자동 표시
+        pg.select_option("#c-mode", "auto")
+        pg.fill("#c-input", "매출 차트 만들어줘")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector("#c-panel:not([hidden]) #p-view iframe", timeout=15000)
+        assert pg.inner_text("#p-name") == "chart.html", pg.inner_text("#p-name")
+        pg.frame_locator("#p-view iframe").locator("h2").filter(has_text="분기별 매출").wait_for(timeout=5000)
+        pg.wait_for_selector("#c-send:not([hidden])")
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "13_code_preview_chart.png"))
+        # CSV 표 보기, 파일 목록, 터미널, 파이썬 파일 ▶ 실행
+        pg.locator(".made .pv-chip", has_text="sales.csv").first.click()
+        pg.wait_for_selector("#p-view table.pv-table")
+        pg.click(".seg2 button[data-p=files]")
+        pg.wait_for_selector(".p-file:has-text('make_chart.py')")
+        pg.click(".p-file:has-text('make_chart.py')")
+        pg.wait_for_selector("#p-run:not([hidden])")
+        pg.click("#p-run")
+        pg.wait_for_function("document.querySelector('#t-out').textContent.includes('종료 코드 0')", timeout=15000)
+        pg.fill("#t-in", 'python -c "print(6*7)"')
+        pg.keyboard.press("Enter")
+        pg.wait_for_function("document.querySelector('#t-out').textContent.includes('42')", timeout=15000)
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "14_code_terminal.png"))
+        pg.click("#btn-theme")
+        pg.click(".made .pv-chip >> text=chart.html")
+        time.sleep(0.5)
+        pg.screenshot(path=str(OUT / "15_preview_dark.png"))
+        pg.click("#btn-theme")
 
         # 좁은 창
         pg.set_viewport_size({"width": 820, "height": 760})

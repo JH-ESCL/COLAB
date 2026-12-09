@@ -305,10 +305,37 @@ def make_diff(rel: str, old: str | None, new: str) -> str:
     return "".join(x if x.endswith("\n") else x + "\n" for x in d)
 
 
+VIEWABLE = {".html", ".htm", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".md", ".csv", ".tsv", ".pdf"}
+
+
+def snapshot(root: Path, limit: int = 8000) -> dict[str, float]:
+    """작업 폴더 파일들의 수정 시각 (명령 실행 전후 비교용)."""
+    out = {}
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        for f in files:
+            p = Path(dirpath) / f
+            try:
+                out[p.relative_to(root).as_posix()] = p.stat().st_mtime
+            except OSError:
+                continue
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def changed_files(before: dict, after: dict) -> list[str]:
+    ch = [k for k, t in after.items() if before.get(k) != t]
+    order = {".html": 0, ".htm": 0, ".svg": 1, ".png": 1, ".jpg": 1, ".jpeg": 1, ".gif": 1, ".webp": 1, ".pdf": 2}
+    ch.sort(key=lambda k: (order.get(Path(k).suffix.lower(), 3 if Path(k).suffix.lower() in VIEWABLE else 4), k))
+    return ch[:30]
+
+
 def run_shell(command: str, cwd: Path, timeout: int, env_add: str, should_stop) -> tuple[int, str]:
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    env.setdefault("MPLBACKEND", "Agg")   # plt.show()가 창을 띄워 멈추지 않도록(그림은 파일로 저장)
     if env_add:
         env["PATH"] = env_add + os.pathsep + env.get("PATH", "")
     if IS_WIN:
@@ -481,7 +508,10 @@ Python: {py.get('system') or '확인 안 됨'}
 4. 사용자가 거부한 작업은 다시 시도하지 말고 다른 방법을 묻거나 제안합니다.
 5. 끝나면 무엇을 바꿨고 어떻게 확인했는지 한국어로 짧게 정리합니다. 확인하지 못한 것은 솔직히 말합니다.
 6. 파일 삭제·git push·패키지 설치처럼 되돌리기 어려운 명령은 꼭 필요할 때만, 이유를 말하고 실행합니다.
-7. 코드 설명이나 질문에는 도구 없이 바로 답해도 됩니다.{rules}"""
+7. 코드 설명이나 질문에는 도구 없이 바로 답해도 됩니다.
+8. ADDi+ 화면 오른쪽 미리보기에서 HTML·이미지(png/svg)·마크다운·CSV·PDF 파일을 바로 볼 수 있습니다.
+   결과를 보여 줄 때는 화면 창을 띄우지 말고 파일로 저장하세요 (matplotlib은 plt.savefig('chart.png'), 웹 화면은 index.html 하나에 CSS·JS 포함).
+   input()처럼 키보드 입력을 기다리는 프로그램은 실행하지 마세요.{rules}"""
     if text_mode:
         s += "\n" + TEXT_PROTOCOL + tools_text()
     return s
@@ -696,11 +726,13 @@ class Run:
                 item.update(ok=True, output=out)
             elif name == "run_command":
                 timeout = max(5, min(int(args.get("timeout") or 120), 600))
+                before = snapshot(ws.root)
                 code, text = run_shell(item["command"], ws.root, timeout, self.core.py_env.get("path_add", ""),
                                        lambda: self.stop)
+                made = changed_files(before, snapshot(ws.root))
                 text = clip(text.strip() or "(출력 없음)")
-                out = f"종료 코드 {code}\n{text}"
-                item.update(ok=code == 0, output=out, code=code)
+                out = f"종료 코드 {code}\n{text}" + (f"\n\n[새로 생기거나 바뀐 파일] {', '.join(made)}" if made else "")
+                item.update(ok=code == 0, output=out, code=code, files=made)
             else:
                 fn = getattr(ws, name)
                 out = clip(str(fn(**{k: v for k, v in args.items() if k in fn.__code__.co_varnames})))

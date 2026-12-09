@@ -194,6 +194,44 @@ class TestAgentAPI(unittest.TestCase):
         self.assertFalse(t["ok"])
         self.assertIn("작업 폴더 밖", t["output"])
 
+    def test_06_preview_files_and_terminal(self):
+        cid = self.new()
+        (self.ws / "web").mkdir()
+        (self.ws / "web" / "index.html").write_text("<link rel=stylesheet href='s.css'><h1>안녕</h1>", encoding="utf-8")
+        (self.ws / "web" / "s.css").write_text("h1{color:red}", encoding="utf-8")
+        s = self.call(f"/api/code/{cid}")
+        base = self.url + s["preview"]
+        with OPENER.open(base + "web/index.html") as r:
+            self.assertIn("안녕", r.read().decode())
+            self.assertIn("sandbox", r.headers["Content-Security-Policy"])
+            self.assertTrue(r.headers["Content-Type"].startswith("text/html"))
+        with OPENER.open(base + "web/s.css") as r:  # 상대 경로 자원도 열림
+            self.assertTrue(r.headers["Content-Type"].startswith("text/css"))
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            OPENER.open(base + "..%2F..%2Fetc%2Fpasswd")
+        self.assertIn(cm.exception.code, (403, 404))
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            OPENER.open(base.replace(self.core.preview_key, "wrongkey") + "web/index.html")
+        self.assertEqual(cm.exception.code, 403)
+        files = self.call(f"/api/code/files?id={cid}")["files"]
+        self.assertEqual(files, ["web/index.html", "web/s.css"])
+        # 터미널: 사용자가 직접 실행 → 출력과 새로 생긴 파일
+        cmd = 'python -c "open(\'chart.svg\',\'w\').write(\'<svg xmlns=\\\'http://www.w3.org/2000/svg\\\'/>\'); print(\'만듦\')"'
+        r = self.call("/api/code/exec", {"id": cid, "command": cmd})
+        self.assertEqual(r["code"], 0, r)
+        self.assertIn("만듦", r["output"])
+        self.assertEqual(r["files"], ["chart.svg"])
+        with OPENER.open(base + "chart.svg") as resp:
+            self.assertTrue(resp.headers["Content-Type"].startswith("image/svg+xml"))
+        s = self.call(f"/api/code/{cid}")
+        self.assertEqual(s["ui"][-1]["files"], ["chart.svg"])
+
+    def test_07_agent_reports_created_files(self):
+        cid = self.new()
+        evs = self.run_task(cid, "hello.py 만들고 실행해줘", "auto")
+        w = [e for e in evs if e["t"] == "tool" and e["name"] == "write_file"][0]
+        self.assertEqual(w["path"], "hello.py")
+
     def test_05_bad_folder(self):
         with self.assertRaises(urllib.error.HTTPError):
             self.call("/api/code/new", {"workspace": str(self.ws / "없는폴더")})

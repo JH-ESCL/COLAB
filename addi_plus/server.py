@@ -14,15 +14,23 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import agent
 import llm
 import loaders
 import roles as R
 from store import AUTHOR, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
+
+# 윈도우 레지스트리가 .js를 text/plain 등으로 잘못 알려 주는 경우가 있어 웹 형식은 직접 정한다(nosniff 때문에 중요)
+for _ext, _type in ((".js", "application/javascript"), (".mjs", "application/javascript"), (".css", "text/css"),
+                    (".html", "text/html"), (".htm", "text/html"), (".svg", "image/svg+xml"), (".json", "application/json"),
+                    (".png", "image/png"), (".webp", "image/webp"), (".md", "text/markdown"), (".csv", "text/csv"),
+                    (".wasm", "application/wasm"), (".woff2", "font/woff2")):
+    mimetypes.add_type(_type, _ext)
 
 MAX_UPLOAD = 60 * 1024 * 1024
 MAX_FILE_CHARS = 120_000
@@ -54,6 +62,8 @@ class Core:
         self.last_ping = 0.0
         self.runs: dict[str, agent.Run] = {}
         self.py_env = agent.python_env(self.home)
+        self.preview_key = secrets.token_urlsafe(12)
+        self.execs: dict[str, bool] = {}
 
     # ------------------------------------------------------------ 연결
     def connect(self, base_url: str | None = None, api_key: str | None = None) -> dict:
@@ -530,6 +540,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             html = (WEB / "index.html").read_text(encoding="utf-8").replace("{{TOKEN}}", core.token)
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+        m = re.fullmatch(r"/ws/([0-9a-f]{12})/([A-Za-z0-9_\-]+)/(.*)", path)
+        if m:
+            return self._workspace_file(m.group(1), m.group(2), unquote(m.group(3)))
         m = re.fullmatch(r"/apps/([A-Za-z0-9_\-]+)/?", path)
         if m:
             page = app_page(core, m.group(1))
@@ -662,6 +675,33 @@ class Handler(BaseHTTPRequestHandler):
         return self.err("없는 API", 404)
 
 
+    def _workspace_file(self, cid: str, key: str, rel: str):
+        """미리보기: 작업 폴더의 파일을 그대로 보여 준다. 상대 경로(css·js·이미지)도 이어서 열린다.
+        다른 페이지가 ADDi+ API에 손대지 못하도록 CSP sandbox로 별도 출처처럼 다룬다."""
+        if not secrets.compare_digest(key, self.core.preview_key):
+            return self.err("허용되지 않은 접근", 403)
+        sess = agent.Session(self.core.home, cid)
+        if not sess.workspace:
+            return self.err("없는 작업", 404)
+        try:
+            p = agent.Workspace(sess.workspace).path(rel or ".")
+        except ValueError:
+            return self.err("작업 폴더 밖", 403)
+        if p.is_dir():
+            p = p / "index.html"
+        if not p.is_file():
+            return self.err("없는 파일", 404)
+        if p.stat().st_size > 80 * 1024 * 1024:
+            return self.err("파일이 너무 큽니다", 413)
+        ctype = mimetypes.guess_type(p.name)[0] or ("text/plain" if p.suffix.lower() in agent_text_ext() else
+                                                     "application/octet-stream")
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml"):
+            ctype += "; charset=utf-8" if "charset" not in ctype else ""
+        extra = {}
+        if p.suffix.lower() != ".pdf":
+            extra["Content-Security-Policy"] = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+        return self._send(200, p.read_bytes(), ctype, extra)
+
     def _code(self, method: str, seg: list, q: dict):
         core = self.core
         if seg == ["new"] and method == "POST":
@@ -716,6 +756,54 @@ class Handler(BaseHTTPRequestHandler):
             if not sess.workspace:
                 raise ValueError("없는 작업입니다.")
             return self.json({"files": sess.undo(str(b.get("turn"))), "session": sess.public()})
+        if seg == ["files"] and method == "GET":
+            sess = agent.Session(core.home, (q.get("id") or [""])[0])
+            if not sess.workspace:
+                raise ValueError("없는 작업입니다.")
+            snap = agent.snapshot(Path(sess.workspace), 3000)
+            files = sorted(snap, key=lambda k: (k.count("/"), k.lower()))
+            return self.json({"files": files, "truncated": len(snap) >= 3000})
+        if seg == ["exec"] and method == "POST":
+            b = self.body()
+            sess = agent.Session(core.home, b.get("id") or "")
+            if not sess.workspace:
+                raise ValueError("없는 작업입니다.")
+            if any(r.sess.cid == sess.cid for r in core.runs.values()):
+                raise ValueError("AI가 작업 중입니다. 끝난 뒤에 실행하세요.")
+            cmd = (b.get("command") or "").strip()
+            if not cmd:
+                raise ValueError("명령을 입력하세요.")
+            eid = b.get("exec_id") or uuid.uuid4().hex[:8]
+            core.execs[eid] = False
+            root = Path(sess.workspace)
+            before = agent.snapshot(root)
+            t0 = time.time()
+            try:
+                code, out = agent.run_shell(cmd, root, max(5, min(int(b.get("timeout") or 300), 1800)),
+                                            core.py_env.get("path_add", ""), lambda: core.execs.get(eid, False))
+            finally:
+                core.execs.pop(eid, None)
+            made = agent.changed_files(before, agent.snapshot(root))
+            sess.ui.append({"type": "tool", "name": "run_command", "icon": "🖥", "summary": cmd[:200], "user": True,
+                            "ok": code == 0, "code": code, "output": agent.clip(f"종료 코드 {code}\n{out.strip()}", 6000),
+                            "files": made})
+            sess.llm.append({"role": "user", "content": f"[알림] 사용자가 직접 명령을 실행했습니다: {cmd}\n"
+                                                        f"종료 코드 {code}\n{agent.clip(out.strip(), 3000)}"})
+            sess.llm.append({"role": "assistant", "content": "실행 결과를 확인했습니다."})
+            sess.save()
+            return self.json({"code": code, "output": agent.clip(out, 60000), "files": made,
+                              "ms": int((time.time() - t0) * 1000)})
+        if seg == ["exec_stop"] and method == "POST":
+            core.execs[self.body().get("exec_id") or ""] = True
+            return self.json({"ok": True})
+        if seg == ["open"] and method == "POST":
+            b = self.body()
+            sess = agent.Session(core.home, b.get("id") or "")
+            p = agent.Workspace(sess.workspace).path(b.get("path") or ".")
+            if not p.exists():
+                raise ValueError("없는 파일입니다.")
+            open_in_explorer(p)
+            return self.json({"ok": True})
         if seg == ["always"] and method == "POST":
             b = self.body()
             sess = agent.Session(core.home, b.get("id") or "")
@@ -726,8 +814,14 @@ class Handler(BaseHTTPRequestHandler):
             conv = core.store.conv(seg[0])
             if not conv:
                 return self.err("없는 작업", 404)
-            return self.json(dict(agent.Session(core.home, seg[0]).public(), title=conv["title"]))
+            return self.json(dict(agent.Session(core.home, seg[0]).public(), title=conv["title"],
+                                  preview=f"/ws/{seg[0]}/{core.preview_key}/"))
         return self.err("없는 API", 404)
+
+
+def agent_text_ext() -> set:
+    return {".py", ".md", ".txt", ".log", ".csv", ".tsv", ".json", ".yaml", ".yml", ".ini", ".toml", ".ps1", ".bat",
+            ".sh", ".ts", ".tsx", ".jsx", ".vue", ".java", ".kt", ".c", ".h", ".cpp", ".cs", ".go", ".rs", ".sql", ".r"}
 
 
 def pick_folder(initial: str = "") -> str:
