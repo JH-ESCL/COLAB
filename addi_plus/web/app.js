@@ -532,6 +532,7 @@ function openSettings(sec) {
   $("#s-ctx").value = S.config.context || 0;
   renderSettingsStatus(); renderRoles(); renderAppList(); $("#s-probe-out").innerHTML = "";
   showSec(sec || "conn"); openModal("settings");
+  if (sec === "mcp") { loadMcp(); loadCatalog(); }
 }
 function renderSettingsStatus() {
   const b = $("#s-status");
@@ -779,8 +780,47 @@ async function detectMatlab() {
 }
 $("#ml-session").onchange = () => { $("#ml-new").hidden = $("#ml-session").value === "existing"; };
 const lines = v => v.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+function mcpBody() {
+  if (mcpKind === "json") return { text: $("#mcp-json").value.trim() };
+  if (mcpKind === "stdio") return { name: $("#mcp-name-s").value.trim() || "server", command: $("#mcp-cmd").value.trim(),
+    args: lines($("#mcp-args").value), env: Object.fromEntries(lines($("#mcp-env").value).map(l => [l.split("=")[0].trim(), l.split("=").slice(1).join("=").trim()])) };
+  return { name: $("#mcp-name-h").value.trim() || "server", url: $("#mcp-url").value.trim(),
+    headers: Object.fromEntries(lines($("#mcp-headers").value).map(l => [l.split(":")[0].trim(), l.split(":").slice(1).join(":").trim()])) };
+}
+const cmdLine = c => c.url ? c.url : [c.command, ...(c.args || [])].join(" ");
+/* 시험 연결: 저장하지 않고 서버를 한 번 켜서 도구 목록을 받아 본다 */
+async function mcpTest(body, out, btn) {
+  out.innerHTML = ""; out.append(h("div", { class: "status-box", text: "시험 연결 중… (npx·uvx는 처음에 내려받느라 1~2분 걸릴 수 있습니다)" }));
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("mcp/test", { body });
+    out.innerHTML = "";
+    for (const x of r.results) out.append(h("div", { class: "status-box " + (x.ok ? "ok" : "bad") },
+      x.ok ? `✓ ${x.name}: 연결 성공${x.server ? " (" + x.server + ")" : ""} — 도구 ${x.tools.length}개: ${x.tools.slice(0, 12).join(", ")}${x.tools.length > 12 ? " …" : ""}`
+           : `✗ ${x.name}: ${x.error}`,
+      !x.ok && x.log ? h("pre", { class: "mcp-log", text: x.log }) : null,
+      !x.ok ? needHint(x.error) : null));
+  } catch (e) { out.innerHTML = ""; out.append(h("div", { class: "status-box bad", text: e.message })); }
+  if (btn) btn.disabled = false;
+}
+$("#mcp-test").onclick = () => {
+  if (mcpKind === "matlab") { toast("MATLAB은 ‘추가하고 연결’ 후 목록에서 상태를 확인하세요."); return; }
+  mcpTest(mcpBody(), $("#mcp-test-out"), $("#mcp-test"));
+};
+let previewT = 0;
+$("#mcp-json").oninput = () => {
+  clearTimeout(previewT);
+  const v = $("#mcp-json").value.trim(), out = $("#mcp-preview");
+  if (!v) { out.textContent = ""; return; }
+  previewT = setTimeout(async () => {
+    try {
+      const r = await api("mcp/parse", { body: { text: v } });
+      out.className = "small ok-text";
+      out.textContent = "인식됨 → " + Object.entries(r.servers).map(([n, c]) => `${n}: ${cmdLine(c)}`).join("  ·  ");
+    } catch (e) { out.className = "small err-text"; out.textContent = e.message; }
+  }, 350);
+};
 $("#mcp-save").onclick = async () => {
-  let body;
   if (mcpKind === "matlab") {
     try {
       const r = await api("mcp/matlab", { body: { server: $("#ml-server").value.trim(), session: $("#ml-session").value,
@@ -791,22 +831,103 @@ $("#mcp-save").onclick = async () => {
     } catch (e) { toast(e.message, 4500); }
     return;
   }
-  if (mcpKind === "json") body = { json: $("#mcp-json").value.trim() };
-  else if (mcpKind === "stdio") body = { name: $("#mcp-name-s").value.trim() || "server", command: $("#mcp-cmd").value.trim(),
-    args: lines($("#mcp-args").value), env: Object.fromEntries(lines($("#mcp-env").value).map(l => [l.split("=")[0].trim(), l.split("=").slice(1).join("=").trim()])) };
-  else body = { name: $("#mcp-name-h").value.trim() || "server", url: $("#mcp-url").value.trim(),
-    headers: Object.fromEntries(lines($("#mcp-headers").value).map(l => [l.split(":")[0].trim(), l.split(":").slice(1).join(":").trim()])) };
   try {
-    const r = await api("mcp", { body });
+    const r = await api("mcp", { body: mcpBody() });
     toast(`추가했습니다: ${r.added.join(", ")} — 연결 중…`);
-    $("#mcp-add").open = false; $("#mcp-json").value = "";
-    renderMcp(r);
+    $("#mcp-add").open = false; $("#mcp-json").value = ""; $("#mcp-preview").textContent = ""; $("#mcp-test-out").innerHTML = "";
+    renderMcp(r); loadCatalog();
   } catch (e) { toast(e.message, 4000); }
 };
+
+/* ---------------- 추천 MCP 목록 */
+let CAT = { catalog: [], prereqs: {} };
+const NEED = { node: ["Node.js", "npx"], uv: ["uv", "uvx"] };
+function needHint(err) {
+  const tool = /Node\.js/.test(err || "") ? "node" : /uv\(/.test(err || "") ? "uv" : "";
+  return tool ? installBtn(tool) : null;
+}
+function installBtn(tool) {
+  const [label] = NEED[tool];
+  return h("button", { class: "btn small-btn", text: `${label} 설치하기`, onclick: e => installTool(tool, e.target) });
+}
+async function installTool(tool, btn) {
+  const label = NEED[tool][0];
+  if (!CAT.prereqs.winget) {
+    toast(`이 PC에서는 자동 설치가 안 됩니다. 열리는 안내 페이지에서 ${label}를 설치한 뒤 ADDi+를 다시 시작하세요.`, 5000);
+    window.open(tool === "node" ? "https://nodejs.org/ko/download" : "https://docs.astral.sh/uv/getting-started/installation/", "_blank");
+    return;
+  }
+  if (!confirm(`${label}를 설치할까요?\n(Windows의 winget으로 설치합니다. 몇 분 걸릴 수 있고, 관리자 확인 창이 뜰 수 있습니다.)`)) return;
+  if (btn) { btn.disabled = true; btn.textContent = `${label} 설치 중…`; }
+  toast(`${label} 설치 중… 끝나면 알려드릴게요.`, 4000);
+  try {
+    const r = await api("mcp/install", { body: { tool } });
+    if (r.prereqs) CAT.prereqs = r.prereqs;
+    if (r.ok) { toast(`✓ ${label} 설치 완료 — 바로 쓸 수 있습니다.`, 4000); loadMcp(); }
+    else { toast(`${label} 설치를 끝내지 못했습니다. 안내 페이지를 엽니다.`, 5000); window.open(r.page, "_blank"); }
+  } catch (e) { toast(e.message, 4000); }
+  if (btn) { btn.disabled = false; btn.textContent = `${label} 설치하기`; }
+  renderCatalog();
+}
+const hasTool = need => !need || need === "none" || !!CAT.prereqs[NEED[need][1]];
+async function loadCatalog() {
+  try { CAT = await api("mcp/catalog"); renderCatalog(); } catch (e) { $("#mcp-catalog").textContent = e.message; }
+}
+function renderCatalog() {
+  const box = $("#mcp-catalog"); box.innerHTML = "";
+  const cards = [...CAT.catalog, { id: "__matlab", name: "MATLAB·Simulink", icon: "📐", desc: "MathWorks Agentic Toolkit 자동 찾기·연결", fields: [] }];
+  for (const c of cards) {
+    const miss = c.needs && !hasTool(c.needs);
+    box.append(h("button", { class: "cat-card" + (c.added ? " added" : ""), title: c.desc, onclick: () => openCatForm(c) },
+      h("span", { class: "cat-ico", text: c.icon }),
+      h("span", { class: "cat-txt" }, h("b", { text: c.name }), h("span", { class: "muted small", text: c.desc })),
+      c.added ? h("span", { class: "tag ok", text: "추가됨" }) : miss ? h("span", { class: "tag", text: NEED[c.needs][0] + " 필요" }) : null));
+  }
+}
+function openCatForm(c) {
+  const f = $("#cat-form");
+  if (c.id === "__matlab") {
+    f.hidden = true; $("#mcp-add").open = true;
+    $('#mcp-kind button[data-k="matlab"]').click(); $("#mcp-add").scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  f.hidden = false; f.innerHTML = "";
+  const inputs = {};
+  const fields = c.fields.map(fd => {
+    const inp = h("input", { type: fd.type === "secret" ? "password" : "text", placeholder: fd.placeholder || "", "data-key": fd.key });
+    inputs[fd.key] = inp;
+    const pick = fd.type === "folder" ? h("button", { class: "btn", text: "폴더 고르기…", onclick: async () => {
+      try { const r = await api("pick_folder", { body: { initial: inp.value } }); if (r.path) inp.value = r.path; } catch (e) { toast(e.message); }
+    } }) : null;
+    return [h("label", { text: fd.label + (fd.required ? " *" : "") }), pick ? h("div", { class: "row" }, inp, pick) : inp];
+  }).flat();
+  const values = () => Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, v.value.trim()]));
+  const out = h("div");
+  const miss = c.needs && !hasTool(c.needs);
+  const testBtn = h("button", { class: "btn", text: "시험 연결", onclick: () => mcpTest({ catalog: c.id, values: values() }, out, testBtn) });
+  f.append(...[
+    h("div", { class: "cat-head" }, h("span", { class: "cat-ico", text: c.icon }), h("b", { text: c.name }), h("div", { class: "spacer" }),
+      h("button", { class: "icon-btn", text: "✕", title: "닫기", onclick: () => { f.hidden = true; } })),
+    h("div", { class: "muted small", text: c.desc }),
+    miss ? h("div", { class: "status-box bad" }, `이 서버는 ${NEED[c.needs][0]}가 필요합니다. `, installBtn(c.needs)) : null,
+    ...fields,
+    !c.fields.length ? h("div", { class: "muted small", text: "입력할 것이 없습니다. 바로 추가하세요." }) : null,
+    out,
+    h("div", { class: "row end" }, testBtn, h("button", { class: "btn primary", text: c.added ? "다시 설정하고 연결" : "추가하고 연결", onclick: async () => {
+      try {
+        const r = await api("mcp/catalog", { body: { id: c.id, values: values() } });
+        toast(`‘${c.name}’을(를) 추가했습니다 — 연결 중…${c.needs !== "none" ? " (처음엔 1~2분 걸릴 수 있음)" : ""}`, 4000);
+        f.hidden = true; renderMcp(r); loadCatalog();
+      } catch (e) { toast(e.message, 4000); }
+    } }))].filter(Boolean));
+  const first = Object.values(inputs)[0]; if (first) first.focus();
+  f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
 async function loadMcp() {
   try {
     const [m, p] = await Promise.all([api("mcp"), api("plugins")]);
     renderMcp(m); renderPlugins(p.plugins);
+    if (!CAT.catalog.length) loadCatalog();
   } catch (e) { $("#mcp-list").textContent = e.message; }
 }
 function renderMcp(r) {
@@ -814,10 +935,8 @@ function renderMcp(r) {
   const warn = $("#mcp-warn"); warn.innerHTML = "";
   const needNode = r.servers.some(s => /찾을 수 없습니다.*Node/.test(s.error));
   const needUv = r.servers.some(s => /찾을 수 없습니다.*uv/.test(s.error));
-  if (needNode) warn.append(h("div", { class: "status-box bad" }, "⚠ 일부 MCP 서버는 Node.js가 필요합니다. ",
-    h("a", { href: "https://nodejs.org/ko/download", target: "_blank", text: "Node.js LTS 설치" }), " 후 ADDi+를 다시 시작하세요."));
-  if (needUv) warn.append(h("div", { class: "status-box bad" }, "⚠ 일부 MCP 서버는 uv가 필요합니다. 코딩 탭에서 ‘pip install uv’를 실행하거나 ",
-    h("a", { href: "https://docs.astral.sh/uv/getting-started/installation/", target: "_blank", text: "uv 설치 안내" }), "를 참고하세요."));
+  if (needNode) warn.append(h("div", { class: "status-box bad" }, "⚠ 일부 MCP 서버는 Node.js가 필요합니다. ", installBtn("node")));
+  if (needUv) warn.append(h("div", { class: "status-box bad" }, "⚠ 일부 MCP 서버는 uv(파이썬 도구)가 필요합니다. ", installBtn("uv")));
   if (!r.servers.length) box.append(h("div", { class: "muted empty-note", text: "아직 연결한 MCP 서버가 없습니다." }));
   for (const s of r.servers) {
     const st = !s.enabled ? ["꺼짐", ""] : { on: ["연결됨", "ok"], connecting: ["연결 중…", ""], error: ["오류", "bad"], off: ["대기", ""] }[s.status] || [s.status, ""];
@@ -880,7 +999,7 @@ $("#plugin-file").onchange = async e => {
     S.tabs = r.tabs; renderTabs(); toast(`플러그인 '${r.plugin.name}'을(를) 설치했습니다.`); loadMcp();
   } catch (er) { toast(er.message, 4000); }
 };
-for (const b of $$(".th")) if (b.dataset.sec === "mcp") b.addEventListener("click", loadMcp);
+for (const b of $$(".th")) if (b.dataset.sec === "mcp") b.addEventListener("click", () => { loadMcp(); loadCatalog(); });
 
 /* ================================================================ / 명령 */
 const BUILTIN_CMDS = [

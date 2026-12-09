@@ -23,6 +23,7 @@ import agent
 import llm
 import loaders
 import mcp
+import mcp_catalog as CAT
 from plugins import Plugins
 import roles as R
 from store import AUTHOR, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
@@ -903,17 +904,51 @@ class Handler(BaseHTTPRequestHandler):
         core, m = self.core, self.core.mcp
         if not seg:
             if method == "GET":
+                CAT.refresh_path()
                 return self.json({"servers": m.status(), "node": bool(_which("npx")), "uv": bool(_which("uvx"))})
             if method == "POST":
                 b = self.body()
-                if b.get("json"):
-                    names = m.import_json(b["json"])
+                if b.get("json") or b.get("text"):
+                    names = m.import_json(b.get("json") or b.get("text"))
                 else:
                     cfg = {k: b.get(k) for k in ("command", "args", "env", "url", "headers", "cwd")}
                     names = [m.upsert(b.get("name") or "server", cfg)]
                 for n in names:
                     threading.Thread(target=m.client, args=(n,), daemon=True).start()
                 return self.json({"added": names, "servers": m.status()})
+        if seg == ["catalog"]:     # 추천 MCP 목록 / 골라서 추가
+            if method == "GET":
+                have = set(m.all_servers())
+                return self.json({"catalog": [dict(c, added=c["id"] in have) for c in CAT.CATALOG],
+                                  "prereqs": CAT.prereqs()})
+            if method == "POST":
+                b = self.body()
+                name, cfg = CAT.build(b.get("id") or "", b.get("values") or {})
+                name = m.upsert(b.get("name") or name, cfg)
+                threading.Thread(target=m.client, args=(name,), daemon=True).start()
+                return self.json({"added": [name], "servers": m.status()})
+        if seg == ["parse"] and method == "POST":      # 붙여 넣은 내용 미리 보기
+            return self.json({"servers": CAT.parse_any(self.body().get("text") or "")})
+        if seg == ["test"] and method == "POST":       # 저장하지 않고 시험 연결
+            b = self.body()
+            if b.get("catalog"):
+                servers = dict([CAT.build(b["catalog"], b.get("values") or {})])
+            elif b.get("text"):
+                servers = CAT.parse_any(b["text"])
+            else:
+                cfg = {k: b.get(k) for k in ("command", "args", "env", "url", "headers", "cwd") if b.get(k)}
+                servers = {b.get("name") or "server": cfg}
+            out = []
+            for n, cfg in servers.items():
+                c = mcp.Client(n, cfg).start()
+                out.append({"name": n, "ok": c.status == "on", "error": c.error, "log": c.log,
+                            "server": (c.info.get("name", "") + " " + c.info.get("version", "")).strip(),
+                            "tools": [t["name"] for t in c.tools]})
+                c.closed = True
+                c.close()
+            return self.json({"results": out})
+        if seg == ["install"] and method == "POST":    # Node.js·uv 설치 도우미
+            return self.json(CAT.install(self.body().get("tool") or ""))
         if seg == ["matlab"]:      # MATLAB·Simulink Agentic Toolkit 자동 찾기 / 연결
             if method == "GET":
                 return self.json(mcp.detect_matlab())

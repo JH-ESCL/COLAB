@@ -23,6 +23,7 @@ import urllib.request
 from collections import deque
 from pathlib import Path
 
+import mcp_catalog as CAT
 import skills as SK
 
 PROTOCOL = "2025-06-18"
@@ -50,6 +51,7 @@ class StdioTransport:
         args = cfg.get("args") or []
         if isinstance(args, str):
             args = shlex.split(args, posix=not IS_WIN)
+        CAT.refresh_path()             # 방금 설치한 Node.js·uv도 다시 시작 없이 찾기
         env = dict(os.environ)
         env.update({k: str(v) for k, v in (cfg.get("env") or {}).items()})
         if env_path_add:
@@ -205,6 +207,7 @@ class Client:
         self.info: dict = {}
         self.instructions = ""
         self.status, self.error = "off", ""
+        self.log = ""                  # 실패했을 때 서버가 남긴 마지막 메시지
         self.lock = threading.Lock()
         self.closed = False            # Manager가 버린 클라이언트: 다시 켜지지 않게
 
@@ -212,7 +215,11 @@ class Client:
         self.close()
         if self.closed:
             return self
-        self.status, self.error = "connecting", ""
+        self.status, self.error, self.log = "connecting", "", ""
+        if self.cfg.get("startTimeout"):
+            timeout = float(self.cfg["startTimeout"])
+        elif Path(str(self.cfg.get("command") or "")).stem.lower() in ("npx", "uvx", "docker", "bunx", "pnpm"):
+            timeout = max(timeout, 300)        # 처음엔 패키지를 내려받느라 1~2분 걸릴 수 있음
         try:
             self.t = HttpTransport(self.cfg) if self.cfg.get("url") else StdioTransport(self.cfg, self.env_path_add)
             if self.closed:            # 연결하는 사이 삭제·중지됨
@@ -233,10 +240,10 @@ class Client:
             self.status = "on"
         except McpError as e:
             self.status, self.error = "error", str(e)
-            self.close(keep_status=True)
+            self._fail()
         except Exception as e:  # noqa: BLE001
             self.status, self.error = "error", f"{type(e).__name__}: {e}"
-            self.close(keep_status=True)
+            self._fail()
         return self
 
     def notify(self, method: str, params: dict | None = None):
@@ -302,6 +309,13 @@ class Client:
         timeout = float(self.cfg.get("timeout") or timeout)
         r = self.request("tools/call", {"name": tool, "arguments": args or {}}, timeout, should_stop)
         return not r.get("isError"), content_text(r)
+
+    def _fail(self):
+        try:
+            self.log = "\n".join(list(getattr(self.t, "stderr", []))[-15:])
+        except Exception:  # noqa: BLE001
+            self.log = ""
+        self.close(keep_status=True)
 
     def close(self, keep_status: bool = False):
         if self.t:
@@ -375,14 +389,8 @@ class Manager:
         return name
 
     def import_json(self, text: str) -> list[str]:
-        try:
-            d = json.loads(text)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"JSON 형식이 아닙니다: {e}") from e
-        servers = d.get("mcpServers") or d.get("servers") or (d if all(isinstance(v, dict) for v in d.values()) else {})
-        if not servers:
-            raise ValueError('"mcpServers" 항목을 찾지 못했습니다.')
-        return [self.upsert(n, c) for n, c in servers.items()]
+        """Claude Desktop·VS Code JSON, 명령줄, claude mcp add, 주소 등 아무 형식이나."""
+        return [self.upsert(n, c) for n, c in CAT.parse_any(text).items()]
 
     def remove(self, name: str):
         servers = self.user_servers()
@@ -463,7 +471,7 @@ class Manager:
                         "tools": [{"name": t["name"], "description": (t.get("description") or "")[:300]}
                                   for t in (c.tools if c else [])],
                         "skills": len([1 for d in self._skill_dirs(cfg) for _ in SK.scan(d)]),
-                        "log": "\n".join(list(c.t.stderr)[-15:]) if c and c.t else ""})
+                        "log": ("\n".join(list(c.t.stderr)[-15:]) if c.t and hasattr(c.t, "stderr") else c.log) if c else ""})
         return out
 
     # 스킬

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -237,6 +238,64 @@ def fake_matlab_install(base: Path) -> dict:
         runner.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "tests" / "mock_matlab_mcp.py"}" "$@"\n')
         runner.chmod(0o755)
     return {"appdata": str(base / "appdata"), "pf": str(base / "pf"), "runner": str(runner), "storage": str(st)}
+
+
+class TestEasySetup(Base):
+    """추천 목록·아무 형식 붙여넣기·시험 연결."""
+
+    def test_parse_any(self):
+        P = mcp.CAT.parse_any
+        self.assertEqual(P("npx -y @modelcontextprotocol/server-filesystem C:\\Users\\me\\Docs"),
+                         {"filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\me\\Docs"]}})
+        self.assertEqual(P("uvx mcp-server-fetch"), {"fetch": {"command": "uvx", "args": ["mcp-server-fetch"]}})
+        self.assertEqual(P("claude mcp add --transport http wiki http://h:8080/mcp"), {"wiki": {"url": "http://h:8080/mcp"}})
+        self.assertEqual(P("claude mcp add fs -e A=1 -- npx -y pkg /tmp"),
+                         {"fs": {"command": "npx", "args": ["-y", "pkg", "/tmp"], "env": {"A": "1"}}})
+        self.assertEqual(P("NOTION_TOKEN=x npx -y @notionhq/notion-mcp-server")["notion"]["env"], {"NOTION_TOKEN": "x"})
+        self.assertEqual(P("https://mcp.example.com/mcp"), {"mcp-example-com": {"url": "https://mcp.example.com/mcp"}})
+        self.assertEqual(P('{"mcp": {"servers": {"b": {"type": "http", "url": "http://x/mcp"}}}}'), {"b": {"url": "http://x/mcp"}})
+        self.assertEqual(P('"t": {"command": "uvx", "args": ["mcp-server-time"]},'), {"t": {"command": "uvx", "args": ["mcp-server-time"]}})
+        self.assertIn("fetch", P('{"command": "uvx", "args": ["mcp-server-fetch"]}'))
+        with self.assertRaises(ValueError):
+            P('{"foo": 1}')
+
+    def test_catalog_build(self):
+        n, cfg = mcp.CAT.build("filesystem", {"folder": "D:\\work"})
+        self.assertEqual(cfg["args"][-1], "D:\\work")
+        n, cfg = mcp.CAT.build("memory", {})
+        self.assertNotIn("env", cfg)                        # 빈 값은 빠짐
+        with self.assertRaises(ValueError):
+            mcp.CAT.build("filesystem", {})                 # 필수 입력
+        with self.assertRaises(ValueError):
+            mcp.CAT.build("atlassian", {})
+        r = self.call("/api/mcp/catalog")
+        self.assertGreaterEqual(len(r["catalog"]), 8)
+        self.assertIn("node", r["prereqs"])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/mcp/catalog", {"id": "git", "values": {}})
+
+    def test_test_endpoint_and_paste(self):
+        line = f'"{sys.executable}" "{MOCK}"'
+        r = self.call("/api/mcp/parse", {"text": line})
+        self.assertEqual(list(r["servers"].values())[0]["args"], [MOCK])
+        r = self.call("/api/mcp/test", {"text": line})["results"][0]
+        self.assertTrue(r["ok"], r)
+        self.assertGreaterEqual(len(r["tools"]), 2)
+        self.assertNotIn(r["name"], [s["name"] for s in self.call("/api/mcp")["servers"]])   # 저장 안 함
+        bad = self.call("/api/mcp/test", {"command": "no-such-cmd-xyz", "args": []})["results"][0]
+        self.assertFalse(bad["ok"])
+        self.assertIn("찾을 수 없습니다", bad["error"])
+        # 붙여 넣은 명령줄로 바로 추가
+        r = self.call("/api/mcp", {"text": line})
+        name = r["added"][0]
+        end = time.time() + 20
+        while time.time() < end:
+            s = {x["name"]: x for x in self.call("/api/mcp")["servers"]}[name]
+            if s["status"] in ("on", "error"):
+                break
+            time.sleep(0.2)
+        self.assertEqual(s["status"], "on", s["error"])
+        self.call("/api/mcp/" + name, method="DELETE")
 
 
 class TestMatlab(Base):

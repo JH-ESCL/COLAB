@@ -195,19 +195,22 @@
       <p class="muted">MCP 서버를 붙이면 대화·코딩 탭의 AI가 그 도구(파일, DB, 사내 시스템, 검색 등)를 쓸 수 있습니다.
         AI가 도구를 쓸 때마다 허용 여부를 묻습니다(서버별로 ‘자동 허용’ 가능).</p>
       <div id="mcp-warn"></div>
+      <h3 class="sub-h">추천 MCP <span class="muted small">— 눌러서 필요한 것만 입력하면 바로 연결</span></h3>
+      <div id="mcp-catalog" class="cat-grid"></div>
+      <div id="cat-form" class="cat-form" hidden></div>
+      <h3 class="sub-h">연결한 서버</h3>
       <div id="mcp-list"></div>
       <details class="mcp-add" id="mcp-add">
         <summary>＋ MCP 서버 추가</summary>
         <div class="seg" id="mcp-kind">
-          <button class="on" data-k="json">JSON 붙여넣기</button><button data-k="stdio">명령 실행형</button><button data-k="http">URL형</button><button data-k="matlab">MATLAB·Simulink</button>
+          <button class="on" data-k="json">붙여넣기 (아무 형식)</button><button data-k="stdio">명령 실행형</button><button data-k="http">URL형</button><button data-k="matlab">MATLAB·Simulink</button>
         </div>
         <div data-k="json">
-          <label>Claude Desktop 설정(<code>mcpServers</code>)을 그대로 붙여 넣으세요</label>
-          <textarea id="mcp-json" rows="7" spellcheck="false" placeholder='{
-  "mcpServers": {
-    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\나\\Documents"] }
-  }
-}'></textarea>
+          <label>MCP 서버 안내 페이지에 있는 설정을 <b>그대로</b> 붙여 넣으세요 <span class="muted">— Claude Desktop·VS Code·Cursor JSON, <code>npx …</code>/<code>uvx …</code> 명령, <code>claude mcp add …</code>, 서버 주소(URL) 모두 됩니다</span></label>
+          <textarea id="mcp-json" rows="6" spellcheck="false" placeholder='예)  npx -y @modelcontextprotocol/server-filesystem C:\Users\나\Documents
+예)  claude mcp add --transport http wiki http://사내서버:8080/mcp
+예)  { "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] } } }'></textarea>
+          <div id="mcp-preview" class="muted small"></div>
         </div>
         <div data-k="stdio" hidden>
           <label>이름</label><input id="mcp-name-s" placeholder="예: files">
@@ -232,7 +235,8 @@
           </div>
           <label>툴킷</label><div id="ml-kits" class="muted small">—</div>
         </div>
-        <div class="row end"><button class="btn primary" id="mcp-save">추가하고 연결</button></div>
+        <div id="mcp-test-out"></div>
+        <div class="row end"><button class="btn" id="mcp-test">시험 연결</button><button class="btn primary" id="mcp-save">추가하고 연결</button></div>
       </details>
       <h3 class="sub-h">플러그인</h3>
       <p class="muted">플러그인(.zip)은 MCP 서버·HTML 앱·/명령·지침을 한 번에 설치합니다. 안에 <code>plugin.json</code>이 있어야 합니다.</p>

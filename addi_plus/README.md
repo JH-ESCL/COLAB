@@ -31,9 +31,11 @@
 
 ## MCP·플러그인 (설정 → MCP·플러그인)
 - **MCP 서버**를 붙이면 대화·코딩 탭의 AI가 그 도구를 씁니다. 도구를 쓰기 전에 허용 여부를 묻고, 서버별로 ‘자동 허용’을 켤 수 있습니다.
-  - Claude Desktop의 `mcpServers` JSON을 그대로 붙여 넣어 등록할 수 있습니다.
-  - 명령 실행형(stdio: `npx`, `uvx`, `python`, exe)과 URL형(Streamable HTTP)을 모두 지원합니다.
-  - `npx`형 서버는 Node.js, `uvx`형은 uv가 필요합니다. 없으면 설치 안내가 나옵니다.
+  - **추천 MCP**: 파일 탐색·웹 페이지 읽기·Git·SQLite·기억·시간·단계별 생각·브라우저 조작·Jira/Confluence·Notion·MATLAB 카드를 눌러 폴더나 토큰만 넣으면 연결됩니다.
+  - **붙여넣기 (아무 형식)**: MCP 안내 페이지의 설정을 그대로 붙여 넣으세요. Claude Desktop·VS Code·Cursor JSON, `npx …`/`uvx …` 명령줄, `claude mcp add …`, 서버 주소(URL)를 모두 알아보고 미리 보여 줍니다.
+  - **시험 연결**: 저장하기 전에 서버를 한 번 켜 보고 도구 목록이나 오류·서버 로그를 보여 줍니다.
+  - **설치 도우미**: `npx`형 서버는 Node.js, `uvx`형은 uv가 필요합니다. 없으면 버튼 하나로 winget 설치(Windows), 설치 직후 다시 시작하지 않아도 찾습니다.
+  - 명령 실행형(stdio)과 URL형(Streamable HTTP)을 모두 지원합니다. npx·uvx 서버는 처음에 내려받느라 1~2분 걸릴 수 있습니다.
 - **플러그인(.zip)**: `plugin.json` 하나로 MCP 서버·HTML 앱·/명령·지침을 한 번에 설치하고 끄거나 지웁니다.
 ```json
 { "name": "사내 도구", "version": "1.0", "icon": "🧰",

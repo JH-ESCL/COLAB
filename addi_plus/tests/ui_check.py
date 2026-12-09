@@ -200,7 +200,22 @@ def main():
         cfg = _json.dumps({"mcpServers": {"calc": {"command": sys.executable, "args": [str(ROOT / "tests" / "mock_mcp.py")]}}}, indent=1)
         pg.click("#btn-settings")
         pg.click(".th[data-sec=mcp]")
+        pg.wait_for_selector(".cat-card:has-text('파일 탐색')")
+        pg.screenshot(path=str(OUT / "17a_mcp_catalog.png"))
+        pg.click(".cat-card:has-text('파일 탐색')")
+        pg.wait_for_selector("#cat-form:not([hidden]) input[data-key=folder]")
+        pg.screenshot(path=str(OUT / "17b_mcp_catalog_form.png"))
+        pg.click("#cat-form .btn.primary")                 # 폴더를 안 넣으면 안내
+        pg.wait_for_selector("#toast.show:has-text('폴더')")
+        pg.click("#cat-form .icon-btn")
+        # 아무 형식 붙여넣기: 명령줄 → 미리 보기 → 시험 연결 → 추가
+        cmdline = f'"{sys.executable}" "{ROOT / 'tests' / 'mock_mcp.py'}"'
         pg.click("#mcp-add summary")
+        pg.fill("#mcp-json", cmdline)
+        pg.wait_for_selector("#mcp-preview.ok-text")
+        pg.click("#mcp-test")
+        pg.wait_for_selector("#mcp-test-out .status-box.ok", timeout=20000)
+        pg.screenshot(path=str(OUT / "17c_mcp_test.png"))
         pg.fill("#mcp-json", cfg)
         pg.click("#mcp-save")
         pg.wait_for_selector(".mcp-row:has-text('연결됨')", timeout=20000)

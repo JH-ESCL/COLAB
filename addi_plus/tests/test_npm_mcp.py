@@ -125,3 +125,33 @@ class TestNpmMcp(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(ENABLED, "ADDI_NPM_MCP=1 이고 npx가 있을 때만 실행")
+class TestNpmEasySetup(unittest.TestCase):
+    """추천 목록의 '파일 탐색'과, 안내 페이지 명령줄 붙여넣기가 실제 npx 서버로 연결되는지."""
+
+    def _connect(self, name, cfg):
+        c = mcp.Client(name, cfg).start(300)
+        try:
+            self.assertEqual(c.status, "on", c.error + "\n" + c.log)
+            self.assertIn("read_text_file", [t["name"] for t in c.tools])
+        finally:
+            c.closed = True
+            c.close()
+
+    def test_catalog_filesystem(self):
+        root = Path(tempfile.mkdtemp()) / "추천 폴더"
+        root.mkdir()
+        name, cfg = mcp.CAT.build("filesystem", {"folder": str(root)})
+        self.assertEqual(cfg["args"][-1], str(root))
+        self._connect(name, cfg)
+
+    def test_pasted_command_line(self):
+        root = Path(tempfile.mkdtemp()) / "붙여 넣기 폴더"
+        root.mkdir()
+        servers = mcp.CAT.parse_any(f'npx -y {FS_PKG} "{root}"')
+        (name, cfg), = servers.items()
+        self.assertEqual(name, "filesystem")
+        self.assertEqual(cfg["args"][-1], str(root))           # 윈도우 역슬래시·공백 유지
+        self._connect(name, cfg)
