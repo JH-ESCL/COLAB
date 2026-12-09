@@ -101,6 +101,14 @@ class App:
         self.msg_no = 0
 
         root.title(f"폴더 노트북 — 로컬 LLM 문서 도우미  ·  제작: {AUTHOR}")
+        try:  # 창·작업표시줄 아이콘 (exe 안에서는 PyInstaller 임시 폴더에서 찾음)
+            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+            self._icon_imgs = [tk.PhotoImage(file=str(base / "assets" / n)) for n in ("icon.png", "icon_small.png")]
+            root.iconphoto(True, *self._icon_imgs)
+            self._brand_small = self._icon_imgs[1].subsample(3)   # 상단 바용 약 21px
+            self._brand_big = self._icon_imgs[1].subsample(2)     # 로그인 화면용 32px
+        except tk.TclError:
+            self._brand_small = self._brand_big = None
         root.geometry("1280x800")
         root.minsize(1000, 620)
         self._style()
@@ -158,7 +166,7 @@ class App:
         f = ttk.Frame(self.root, padding=24)
         box = theme.card(f, padding=(36, 30))
         box.place(relx=0.5, rely=0.45, anchor="center")
-        ttk.Label(box, text="폴더 노트북", style="Card.Title.TLabel", image=self.icons["folder"], compound="left"
+        ttk.Label(box, text="  폴더 노트북", style="Card.Title.TLabel", image=self._brand_big or self.icons["folder"], compound="left"
                   ).grid(row=0, column=0, columnspan=3, sticky="w")
         ttk.Label(box, text="사내 로컬 LLM 서버에 연결합니다. 문서는 PC 밖으로 나가지 않습니다.",
                   style="Card.Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 16))
@@ -313,7 +321,7 @@ class App:
         f = ttk.Frame(self.root)
         bar = ttk.Frame(f, style="Bar.TFrame", padding=(16, 10))
         bar.pack(fill="x")
-        ttk.Label(bar, text=" 폴더 노트북", image=self.icons["folder"], compound="left",
+        ttk.Label(bar, text=" 폴더 노트북", image=self._brand_small or self.icons["folder"], compound="left",
                   style="Brand.TLabel").pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=14)
         ttk.Button(bar, text="폴더 열기", style="Accent.TButton", command=self.choose_folder).pack(side="left")
