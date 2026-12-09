@@ -32,6 +32,18 @@ jobs:
       - name: API tests (fake LLM server)
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prefetch npm MCP servers
+        run: npm cache add @modelcontextprotocol/server-filesystem@2.4.2 @modelcontextprotocol/server-everything@2.4.1
+
+      - name: Real npm MCP servers via npx (stdio + Streamable HTTP)
+        env:
+          ADDI_NPM_MCP: "1"
+        run: python -m unittest tests.test_npm_mcp -v
+
       - name: Build exe (Python + web UI bundled, runs without installing anything)
         run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --hidden-import clr main.py
 
