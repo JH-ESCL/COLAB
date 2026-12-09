@@ -112,7 +112,8 @@ class Plugins:
         (tmp / "plugin.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
         if dest.exists():
             self._remove_apps(pid)
-            shutil.rmtree(dest)
+            self._stop_servers(pid)
+            _rmtree(dest)
         tmp.rename(dest)
         st = self._state()
         st["disabled"] = [x for x in st.get("disabled", []) if x != pid]
@@ -125,7 +126,8 @@ class Plugins:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", pid) or not d.is_dir():
             raise ValueError("없는 플러그인입니다.")
         self._remove_apps(pid)
-        shutil.rmtree(d)
+        self._stop_servers(pid)
+        _rmtree(d)
         self.refresh()
 
     def set_enabled(self, pid: str, on: bool):
@@ -137,6 +139,11 @@ class Plugins:
         st["disabled"] = dis
         self._save_state(st)
         self.refresh()
+
+    def _stop_servers(self, pid: str):
+        """이 플러그인의 MCP 서버 프로세스를 끝낸다(윈도우는 실행 중인 폴더를 지울 수 없음)."""
+        keep = {n: c for n, c in self.mcp.plugin_servers.items() if c.get("plugin") != pid}
+        self.mcp.set_plugin_servers(keep)
 
     def _remove_apps(self, pid: str):
         for a in self.apps.list():
@@ -196,6 +203,19 @@ class Plugins:
         dis = set(self._state().get("disabled", []))
         return "\n".join(f"[{m.get('name', pid)}] {str(m['instructions'])[:2000]}"
                          for pid, _, m in self._manifests() if pid not in dis and m.get("instructions"))
+
+
+def _rmtree(d: Path):
+    for i in range(20):
+        try:
+            shutil.rmtree(d)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if i == 19:
+                raise ValueError("플러그인 파일이 사용 중이라 지우지 못했습니다. ADDi+를 다시 시작한 뒤 지워 주세요.") from None
+            time.sleep(0.3)
 
 
 def _subst(v, plugin_dir: str):

@@ -105,6 +105,15 @@ class StdioTransport:
                 self.proc.kill()
         except OSError:
             pass
+        try:
+            self.proc.wait(5)          # 윈도우: 프로세스가 끝나야 폴더를 지울 수 있다
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        for f in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            try:
+                f.close()
+            except OSError:
+                pass
 
 
 class HttpTransport:
@@ -192,12 +201,17 @@ class Client:
         self.instructions = ""
         self.status, self.error = "off", ""
         self.lock = threading.Lock()
+        self.closed = False            # Manager가 버린 클라이언트: 다시 켜지지 않게
 
     def start(self, timeout: float = 90):
         self.close()
+        if self.closed:
+            return self
         self.status, self.error = "connecting", ""
         try:
             self.t = HttpTransport(self.cfg) if self.cfg.get("url") else StdioTransport(self.cfg, self.env_path_add)
+            if self.closed:            # 연결하는 사이 삭제·중지됨
+                raise McpError("중지됨")
             r = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {"roots": {"listChanged": False}},
                                             "clientInfo": CLIENT}, timeout)
             self.info = r.get("serverInfo") or {}
@@ -274,6 +288,8 @@ class Client:
             pass
 
     def call(self, tool: str, args: dict, timeout: float = 180, should_stop=None) -> tuple[bool, str]:
+        if self.closed:
+            raise McpError("이 MCP 서버는 중지되었습니다.")
         if self.status != "on" or not self.t or not self.t.alive():
             self.start()
             if self.status != "on":
@@ -420,6 +436,7 @@ class Manager:
     def stop(self, name: str):
         c = self.clients.pop(name, None)
         if c:
+            c.closed = True
             c.close()
 
     def stop_all(self):
