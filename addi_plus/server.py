@@ -314,72 +314,17 @@ def chat_events(core: Core, body: dict):
     if defs:
         core.runs[run.id] = run
         yield {"t": "run", "run_id": run.id}
-    think, answer, finish, tools_used = [], [], "stop", []
+    acc = {"think": [], "answer": [], "finish": "stop", "tools": []}
+    think, answer, tools_used = acc["think"], acc["answer"], acc["tools"]
     try:
-        for step in range(CHAT_MAX_STEPS):
-            calls, seg = [], []
-            try:
-                for ev in llm.stream(url, key, model, messages, tools=defs or None,
-                                     temperature=float(body.get("temperature", 0.4)),
-                                     should_stop=lambda: core.stops.get(cid, False), **core.stream_args(model)):
-                    if ev["t"] == "think":
-                        think.append(ev["v"])
-                    elif ev["t"] == "text":
-                        answer.append(ev["v"])
-                        seg.append(ev["v"])
-                    elif ev["t"] == "retro":
-                        think, answer = think + answer, []
-                    elif ev["t"] == "done":
-                        finish = ev["finish"]
-                        continue
-                    elif ev["t"] == "tool_calls":
-                        calls = ev["v"]
-                        continue
-                    yield ev
-            except llm.LLMError as e:
-                m = str(e).lower()
-                if defs and step == 0 and not answer and ("tool" in m or "function" in m) \
-                        and not isinstance(e, llm.ContextTooLong):
-                    defs = []          # 서버가 도구 호출을 받지 않음 → 도구 없이 다시
-                    yield {"t": "notice", "v": "이 서버는 도구 호출을 받지 않아 MCP 도구 없이 답합니다."}
-                    continue
-                raise
-            if not calls or core.stops.get(cid):
-                break
-            messages.append({"role": "assistant", "content": "".join(seg),
-                             "tool_calls": [{"id": c["id"], "type": "function",
-                                             "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
-                                            for c in calls]})
-            for c in calls:
-                item = {"type": "tool", "id": c["id"], "name": c["name"]}
-                try:
-                    args = json.loads(c["arguments"] or "{}") if isinstance(c["arguments"], str) else (c["arguments"] or {})
-                    if not isinstance(args, dict):
-                        raise ValueError
-                except ValueError:
-                    args = None
-                if args is None or c["name"] not in table:
-                    out = "도구 인자를 읽을 수 없습니다." if args is None else f"없는 도구입니다: {c['name']}"
-                    item.update(icon="🔌", summary=c["name"], ok=False, output=out)
-                elif core.stops.get(cid):
-                    out = "사용자가 멈춰서 실행하지 않음"
-                    item.update(icon="🔌", summary=c["name"], ok=False, output=out)
-                else:
-                    out = yield from agent.mcp_call(run, c, args, item, table, core.mcp, core.chat_always)
-                rec = {k: v for k, v in item.items() if k != "t"}
-                rec["output"] = agent.clip(str(rec.get("output", "")), 4000)
-                tools_used.append(rec)
-                yield dict(rec, t="tool")
-                messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": out})
-            if answer and not answer[-1].endswith("\n"):
-                answer.append("\n\n")
-                yield {"t": "text", "v": "\n\n"}
-        else:
-            yield {"t": "notice", "v": f"도구는 한 번에 {CHAT_MAX_STEPS}단계까지만 사용합니다."}
+        yield from tool_loop(core, run, url, key, model, messages, defs, table, acc,
+                             float(body.get("temperature", 0.4)), cid)
+        think, answer, finish = acc["think"], acc["answer"], acc["finish"]
     except llm.ContextTooLong as e:
         yield {"t": "error", "v": f"대화나 첨부 파일이 너무 깁니다. 새 대화를 시작하거나 파일을 줄여 주세요.\n{e}"}
         return
     except llm.LLMError as e:
+        think, answer = acc["think"], acc["answer"]
         if answer or tools_used:
             mid = st.add_message(cid, "assistant", "".join(answer), "".join(think), model=model,
                                  meta={"finish": "error", "tools": tools_used})
@@ -395,7 +340,108 @@ def chat_events(core: Core, body: dict):
     yield {"t": "done", "msg_id": mid, "model": model, "finish": finish}
 
 
+SUGGEST = """아래는 사용자와 AI의 대화 끝부분입니다. 사용자가 다음에 입력할 가능성이 가장 높은 메시지 하나를 사용자 말투로 쓰세요.
+- 한국어, 한 문장, 40자 이내. 따옴표·번호·설명 없이 그 문장만.
+- 방금 답변을 이어 가는 구체적인 요청(더 자세히, 예시, 다른 형식으로, 다음 단계 등).
+- 대화가 끝난 느낌(감사 인사 등)이면 빈 줄만 출력."""
+
+
+def suggest_next(core: Core, msgs: list[dict]) -> str:
+    """답변이 끝난 뒤 입력창에 띄울 '다음에 물어볼 말' 추천."""
+    model = core.cfg.data["roles"].get("chat")
+    if not model or not core.cfg.data.get("suggest", True):
+        return ""
+    tail = []
+    for m in msgs[-6:]:
+        c = m.get("content")
+        if isinstance(c, list):
+            c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+        c = re.sub(r"```.*?```", "[코드]", str(c or ""), flags=re.S)
+        tail.append(f"{'사용자' if m.get('role') == 'user' else 'AI'}: {c[:1500]}")
+    if not tail:
+        return ""
+    try:
+        text = llm.complete(core.cfg.data["base_url"], core.cfg.api_key, model,
+                            [{"role": "system", "content": SUGGEST},
+                             {"role": "user", "content": "\n\n".join(tail) + "\n\n사용자가 다음에 입력할 말:"}],
+                            temperature=0.4, max_tokens=800, **core.stream_args(model))
+    except llm.LLMError:
+        return ""
+    lines = [x.strip() for x in (text or "").strip().splitlines() if x.strip()]
+    if not lines:
+        return ""
+    t = re.sub(r"^(사용자\s*[:：]|[-*•]|\d+[.)])\s*", "", lines[0]).strip().strip("\"'“”‘’「」")
+    return t[:80] if 2 <= len(t) <= 80 else ""
+
+
 CHAT_MAX_STEPS = 8
+
+
+def tool_loop(core: Core, run, url: str, key: str, model: str, messages: list, defs: list, table: dict,
+              acc: dict, temperature: float, sid: str, max_tokens=None):
+    """LLM ↔ MCP 도구 반복(대화 탭·앱 공용). acc에 think·answer·finish·tools를 쌓는다."""
+    think, answer, tools_used = acc["think"], acc["answer"], acc["tools"]
+    for step in range(CHAT_MAX_STEPS):
+        calls, seg = [], []
+        try:
+            for ev in llm.stream(url, key, model, messages, tools=defs or None, temperature=temperature,
+                                 max_tokens=max_tokens,
+                                 should_stop=lambda: core.stops.get(sid, False), **core.stream_args(model)):
+                if ev["t"] == "think":
+                    think.append(ev["v"])
+                elif ev["t"] == "text":
+                    answer.append(ev["v"])
+                    seg.append(ev["v"])
+                elif ev["t"] == "retro":
+                    think.extend(answer)
+                    answer.clear()
+                elif ev["t"] == "done":
+                    acc["finish"] = ev["finish"]
+                    continue
+                elif ev["t"] == "tool_calls":
+                    calls = ev["v"]
+                    continue
+                yield ev
+        except llm.LLMError as e:
+            m = str(e).lower()
+            if defs and step == 0 and not answer and ("tool" in m or "function" in m) \
+                    and not isinstance(e, llm.ContextTooLong):
+                defs = []          # 서버가 도구 호출을 받지 않음 → 도구 없이 다시
+                yield {"t": "notice", "v": "이 서버는 도구 호출을 받지 않아 MCP 도구 없이 답합니다."}
+                continue
+            raise
+        if not calls or core.stops.get(sid):
+            break
+        messages.append({"role": "assistant", "content": "".join(seg),
+                         "tool_calls": [{"id": c["id"], "type": "function",
+                                         "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                                        for c in calls]})
+        for c in calls:
+            item = {"type": "tool", "id": c["id"], "name": c["name"]}
+            try:
+                args = json.loads(c["arguments"] or "{}") if isinstance(c["arguments"], str) else (c["arguments"] or {})
+                if not isinstance(args, dict):
+                    raise ValueError
+            except ValueError:
+                args = None
+            if args is None or c["name"] not in table:
+                out = "도구 인자를 읽을 수 없습니다." if args is None else f"없는 도구입니다: {c['name']}"
+                item.update(icon="🔌", summary=c["name"], ok=False, output=out)
+            elif core.stops.get(sid):
+                out = "사용자가 멈춰서 실행하지 않음"
+                item.update(icon="🔌", summary=c["name"], ok=False, output=out)
+            else:
+                out = yield from agent.mcp_call(run, c, args, item, table, core.mcp, core.chat_always)
+            rec = {k: v for k, v in item.items() if k != "t"}
+            rec["output"] = agent.clip(str(rec.get("output", "")), 4000)
+            tools_used.append(rec)
+            yield dict(rec, t="tool")
+            messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": out})
+        if answer and not answer[-1].endswith("\n"):
+            answer.append("\n\n")
+            yield {"t": "text", "v": "\n\n"}
+    else:
+        yield {"t": "notice", "v": f"도구는 한 번에 {CHAT_MAX_STEPS}단계까지만 사용합니다."}
 
 APP_MAKER = """당신은 ADDi+ 앱 제작 도우미입니다. 사용자의 요청을 ADDi+ 탭 안에서 바로 쓸 수 있는 HTML 앱 하나로 만듭니다.
 
@@ -439,6 +485,13 @@ def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
     url, key = core.cfg.data["base_url"], core.cfg.api_key
     sdk_doc = (WEB / "sdk.js").read_text(encoding="utf-8").split("*/", 1)[0].replace("/*", "").strip()
     system = APP_MAKER.format(sdk=sdk_doc)
+    tl = app_tool_list(core)
+    if tl:                      # 지금 연결된 MCP 도구: 앱이 사내 시스템·파일·MATLAB 등을 다뤄야 하면 이것을 쓴다
+        system += ("\n지금 연결된 MCP 도구(앱에서 addi.callTool('서버/도구', 인자) 또는 addi.chat({tools:true})로 사용, "
+                   "결과는 글(대개 JSON 또는 텍스트)이고 사용자가 매번 승인합니다):\n" +
+                   "\n".join(f"- {t['server']}/{t['tool']}: {t['description'][:160]} "
+                             f"인자 {json.dumps(list((t['inputSchema'].get('properties') or {}).keys()), ensure_ascii=False)}"
+                             for t in tl[:40]))
     old = core.apps.html(prev["id"]) if prev else None
     if old:
         system += APP_EDIT.format(html=old[:60000])
@@ -537,14 +590,107 @@ def bridge_events(core: Core, body: dict):
         messages = [{"role": "system", "content": body["system"]}] + messages
     sid = body.get("stream_id") or ""
     core.stops[sid] = False
+    url, key = core.cfg.data["base_url"], core.cfg.api_key
+    defs, table = app_tools(core, body.get("tools"))
+    if defs:                    # addi.chat({tools: true}): AI가 MCP 도구를 쓰며 답함(쓸 때마다 승인)
+        run = ChatRun(core, sid, table)
+        core.runs[run.id] = run
+        yield {"t": "run", "run_id": run.id}
+        acc = {"think": [], "answer": [], "finish": "stop", "tools": []}
+        try:
+            yield from tool_loop(core, run, url, key, model, messages, defs, table, acc,
+                                 float(body.get("temperature", 0.4)), sid, body.get("max_tokens"))
+            yield {"t": "done", "finish": acc["finish"], "tools": acc["tools"]}
+        except llm.LLMError as e:
+            yield {"t": "error", "v": str(e)}
+        finally:
+            core.runs.pop(run.id, None)
+        return
     try:
-        for ev in llm.stream(core.cfg.data["base_url"], core.cfg.api_key, model, messages,
+        for ev in llm.stream(url, key, model, messages,
                              temperature=float(body.get("temperature", 0.4)), max_tokens=body.get("max_tokens"),
                              should_stop=lambda: core.stops.get(sid, False), **core.stream_args(model)):
             if ev["t"] != "tool_calls":
                 yield ev
     except llm.LLMError as e:
         yield {"t": "error", "v": str(e)}
+
+
+def app_tools(core: Core, want) -> tuple[list, dict]:
+    """앱이 고른 MCP 도구만. want: true(전부) · ["서버", "서버/도구", "mcp_서버_도구", …]."""
+    if not want:
+        return [], {}
+    defs, table = core.mcp.tool_defs()
+    if want is True:
+        return defs, table
+    want = [want] if isinstance(want, str) else list(want)
+
+    def ok(fn):
+        srv, tool, _ = table[fn]
+        return fn in want or srv in want or f"{srv}/{tool}" in want
+    keep = {fn for fn in table if ok(fn)}
+    return [d for d in defs if d["function"]["name"] in keep], {fn: table[fn] for fn in keep}
+
+
+def app_tool_list(core: Core) -> list[dict]:
+    """addi.tools(): 앱에서 쓸 수 있는 MCP 도구 목록."""
+    defs, table = core.mcp.tool_defs()
+    out = []
+    for d in defs:
+        fn = d["function"]
+        srv, tool, auto = table[fn["name"]]
+        if srv == mcp.SKILL_SERVER:
+            continue
+        out.append({"name": fn["name"], "server": srv, "tool": tool, "autoApprove": auto,
+                    "description": fn["description"].split("] ", 1)[-1], "inputSchema": fn["parameters"]})
+    return out
+
+
+def resolve_tool(table: dict, name: str) -> str:
+    """'mcp_서버_도구' · '서버/도구' · (하나뿐이면) '도구' → 도구 이름."""
+    if name in table:
+        return name
+    for fn, (srv, tool, _) in table.items():
+        if f"{srv}/{tool}" == name or f"{srv}.{tool}" == name:
+            return fn
+    hits = [fn for fn, (srv, tool, _) in table.items() if tool == name and srv != mcp.SKILL_SERVER]
+    if len(hits) == 1:
+        return hits[0]
+    raise ValueError(f"MCP 도구 '{name}'을(를) 찾지 못했습니다." + (" 이름이 여러 서버에 있으니 '서버/도구'로 적으세요." if hits else
+                     " 설정 → MCP에서 서버가 연결됐는지 확인하세요."))
+
+
+def bridge_tool_events(core: Core, body: dict):
+    """addi.callTool(이름, 인자): 앱이 MCP 도구를 직접 부름(승인 후)."""
+    sid = body.get("stream_id") or ""
+    core.stops[sid] = False
+    _, table = core.mcp.tool_defs()
+    try:
+        fn = resolve_tool(table, str(body.get("name") or ""))
+    except ValueError as e:
+        yield {"t": "error", "v": str(e)}
+        return
+    args = body.get("args") or {}
+    if not isinstance(args, dict):
+        yield {"t": "error", "v": "도구 인자는 객체({…})여야 합니다."}
+        return
+    run = ChatRun(core, sid, table)
+    core.runs[run.id] = run
+    yield {"t": "run", "run_id": run.id}
+    item = {"type": "tool", "id": "a" + uuid.uuid4().hex[:10], "name": fn}
+    try:
+        out = yield from agent.mcp_call(run, {"id": item["id"], "name": fn}, args, item, table,
+                                        core.mcp, core.chat_always)
+    finally:
+        core.runs.pop(run.id, None)
+    rec = {k: v for k, v in item.items() if k != "t"}
+    yield dict(rec, t="tool")
+    if item.get("denied"):
+        yield {"t": "error", "v": "사용자가 이 도구 사용을 거부했습니다."}
+    elif not item.get("ok"):
+        yield {"t": "error", "v": str(out)}
+    else:
+        yield {"t": "result", "v": out}
 
 
 # ================================================================ 진단
@@ -859,9 +1005,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 name, data = b.get("name") or "파일.txt", base64.b64decode(b.get("b64") or "")
             return self.json({"path": str(save_download(name, data))})
+        if head == "suggest" and method == "POST":
+            b = self.body()
+            st = core.store_for(bool(b.get("incognito")))
+            conv = st.conv(b.get("conv_id") or "") if b.get("conv_id") else None
+            return self.json({"text": suggest_next(core, (conv or {}).get("messages") or [])})
+        if head == "bridge" and seg[1:] == ["tools"]:
+            return self.json({"tools": app_tool_list(core)})
         if head == "bridge" and len(seg) == 2 and method == "POST":
             if seg[1] == "chat":
                 return self.sse(bridge_events(core, self.body()))
+            if seg[1] == "tool":
+                return self.sse(bridge_tool_events(core, self.body()))
             if seg[1] == "image":
                 b = self.body()
                 model = core.cfg.data["roles"].get("image")

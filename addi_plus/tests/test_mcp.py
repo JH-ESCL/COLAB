@@ -240,6 +240,68 @@ def fake_matlab_install(base: Path) -> dict:
     return {"appdata": str(base / "appdata"), "pf": str(base / "pf"), "runner": str(runner), "storage": str(st)}
 
 
+class TestAppTools(Base):
+    """HTML 앱에서 MCP 도구 쓰기: addi.tools() · addi.callTool() · addi.chat({tools: true})."""
+
+    def setUp(self):
+        self.call("/api/connect", {})
+        self.call("/api/mcp", {"json": json.dumps({"mcpServers": {"calc": {"command": sys.executable, "args": [MOCK]}}})})
+        end = time.time() + 20
+        while time.time() < end and self.call("/api/bridge/tools")["tools"] == []:
+            time.sleep(0.2)
+
+    def tearDown(self):
+        self.call("/api/mcp/calc", method="DELETE")
+        self.core.chat_always.clear()
+
+    def approve_once(self, decision="yes"):
+        def go():
+            for _ in range(200):
+                for rid, run in list(self.core.runs.items()):
+                    for cid in list(run.waiting):
+                        self.call("/api/approve", {"run_id": rid, "call_id": cid, "decision": decision})
+                        return
+                time.sleep(0.05)
+        t = threading.Thread(target=go)
+        t.start()
+        return t
+
+    def test_list_and_call(self):
+        tools = self.call("/api/bridge/tools")["tools"]
+        self.assertEqual({t["tool"] for t in tools}, {"add", "echo"})
+        add = next(t for t in tools if t["tool"] == "add")
+        self.assertEqual((add["server"], add["name"]), ("calc", "mcp_calc_add"))
+        self.assertIn("a", add["inputSchema"]["properties"])
+        for name in ("calc/add", "mcp_calc_add", "add"):          # 여러 이름 형식
+            t = self.approve_once()
+            ev = self.call("/api/bridge/tool", {"name": name, "args": {"a": 2, "b": 3}, "stream_id": "app:x"})
+            t.join()
+            self.assertIn("approve", [e["t"] for e in ev])
+            self.assertEqual(next(e for e in ev if e["t"] == "result")["v"], "5")
+        t = self.approve_once("no")                                  # 거부
+        ev = self.call("/api/bridge/tool", {"name": "calc/add", "args": {"a": 1, "b": 1}})
+        t.join()
+        self.assertIn("거부", next(e for e in ev if e["t"] == "error")["v"])
+        ev = self.call("/api/bridge/tool", {"name": "nope", "args": {}})
+        self.assertIn("찾지 못했습니다", ev[-1]["v"])
+        self.assertEqual(self.core.runs, {})
+
+    def test_chat_with_tools(self):
+        t = self.approve_once()
+        ev = self.call("/api/bridge/chat", {"prompt": "2랑 3 더해줘", "tools": True, "stream_id": "app:y"})
+        t.join()
+        kinds = [e["t"] for e in ev]
+        self.assertIn("approve", kinds)
+        self.assertEqual(next(e for e in ev if e["t"] == "tool")["output"], "5")
+        self.assertIn("결과는 5입니다", "".join(e["v"] for e in ev if e["t"] == "text"))
+        # 고른 서버만: 다른 서버 이름이면 도구 없이 답함
+        ev = self.call("/api/bridge/chat", {"prompt": "2랑 3 더해줘", "tools": ["other"]})
+        self.assertNotIn("approve", [e["t"] for e in ev])
+        # tools 없이 부르면 예전처럼 도구 없음
+        ev = self.call("/api/bridge/chat", {"prompt": "2랑 3 더해줘"})
+        self.assertNotIn("run", [e["t"] for e in ev])
+
+
 class TestEasySetup(Base):
     """추천 목록·아무 형식 붙여넣기·시험 연결."""
 

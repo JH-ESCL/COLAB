@@ -9,6 +9,12 @@
  *   addi.copy(text);  addi.toast(msg);  await addi.saveFile("이름.txt", 내용);
  *   await addi.store.set("key", 값);  await addi.store.get("key", 기본값);
  *   addi.imagePart(dataUrl)  → 비전 모델용 메시지 조각
+ *
+ *   MCP 도구(설정 → MCP에 연결한 서버)
+ *   await addi.tools()                                           // [{name, server, tool, description, inputSchema}]
+ *   await addi.callTool("filesystem/read_text_file", {path: "…"}) // 도구 직접 호출 → 결과 글(쓸 때마다 사용자 승인)
+ *   await addi.chat({ prompt: "…", tools: true })                // AI가 필요한 MCP 도구를 골라 쓰며 답함
+ *   tools: ["filesystem", "matlab/model_read"]                   // 쓸 서버·도구만 고르기,  onTool: ev => …  // 도구 사용 알림
  */
 (function () {
   "use strict";
@@ -50,13 +56,25 @@
     if (d.error) p.rej(new Error(d.error)); else p.res(d.result);
   });
   function norm(opts) { return typeof opts === "string" ? { prompt: opts } : (opts || {}); }
+  function split(opts) {          // 함수(onTool)는 postMessage로 못 보내므로 따로 뗀다
+    opts = norm(opts); var o = {}, k;
+    for (k in opts) if (k !== "onTool") o[k] = opts[k];
+    return { params: o, onTool: typeof opts.onTool === "function" ? opts.onTool : null };
+  }
+  function toolEv(fn, ev) {
+    if (fn && (ev.t === "tool_start" || ev.t === "tool" || ev.t === "approve")) { try { fn(ev); } catch (e) { console.error(e); } }
+  }
   var addi = {
     version: 1,
     theme: "light",
-    chat: function (opts) { return call("chat", norm(opts)); },
+    chat: function (opts) {
+      var x = split(opts);
+      return call("chat", x.params, function (ev) { toolEv(x.onTool, ev); });
+    },
     chatStream: function (opts, onToken, onThink) {
-      var full = "";
-      var p = call("chatStream", norm(opts), function (ev) {
+      var full = "", x = split(opts);
+      var p = call("chatStream", x.params, function (ev) {
+        toolEv(x.onTool, ev);
         if (ev.t === "text") { full += ev.v; if (onToken) onToken(ev.v, full); }
         else if (ev.t === "retro") { full = ""; if (onToken) onToken("", full); }
         else if (ev.t === "think" && onThink) onThink(ev.v);
@@ -66,6 +84,8 @@
     },
     image: function (prompt, size) { return call("image", { prompt: prompt, size: size }); },
     models: function () { return call("models"); },
+    tools: function () { return call("tools"); },
+    callTool: function (name, args) { return call("callTool", { name: String(name), args: args || {} }); },
     copy: function (text) { return call("copy", { text: String(text) }); },
     toast: function (text) { return call("toast", { text: String(text) }); },
     saveFile: function (name, content, b64) { return call("saveFile", b64 ? { name: name, b64: content } : { name: name, content: String(content) }); },

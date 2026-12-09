@@ -73,6 +73,8 @@ def png(w=64, h=64, rgb=(91, 76, 240)) -> bytes:
 
 def answer_for(model: str, messages: list) -> tuple[str, str]:
     """(생각, 답변)"""
+    if "다음에 입력할 가능성" in str(messages[0].get("content")):
+        return "", "사용자: “예시도 하나 보여줘”" if "감사" not in str(messages[-1]["content"]) else ""
     if "앱 제작 도우미" in str(messages[0].get("content")):
         req = messages[-1]["content"]
         color = "red" if "빨갛" in req else "blue"

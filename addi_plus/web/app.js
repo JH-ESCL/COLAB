@@ -239,7 +239,7 @@ const pending = []; // 첨부 [{id?, name, kind, busy, note}]
 function newChat() {
   if (busy) return;
   leaveIncog();
-  curConv = null; curMsgs = [];
+  curConv = null; curMsgs = []; suggestSeq++; setSuggestion("");
   $("#chat-title").textContent = incog ? "🕶 시크릿 대화" : "새 대화";
   renderMsgs(); renderConvs(); $("#input").focus();
 }
@@ -249,7 +249,7 @@ async function openConv(id) {
   if (busy) { toast("답변이 끝난 뒤에 바꿀 수 있습니다."); return; }
   if (incog) setIncog(false);
   const c = await api("convs/" + id);
-  curConv = id; curMsgs = c.messages;
+  curConv = id; curMsgs = c.messages; suggestSeq++; setSuggestion("");
   $("#chat-title").textContent = c.title;
   renderMsgs(); renderConvs(); scrollBottom(true);
 }
@@ -348,6 +348,7 @@ function scrollBottom(force) {
 /* 보내기 */
 async function send(opts = {}) {
   if (busy) return;
+  suggestSeq++; setSuggestion("");
   const text = opts.text !== undefined ? opts.text : $("#input").value.trim();
   if (pending.some(f => f.busy)) { toast("파일을 올리는 중입니다…"); return; }
   const files = opts.regen_from ? [] : pending.map(f => f.id);
@@ -423,6 +424,7 @@ async function send(opts = {}) {
   scrollBottom(true);
   if (!incog) loadConvs();
   refreshTabs().catch(() => {});   // MCP 도구 수·새 앱 반영
+  if (!failed) loadSuggestion();
 }
 // 사용자가 생각 과정을 직접 열고 닫으면 자동으로 접지 않는다
 document.addEventListener("click", e => { const s = e.target.closest && e.target.closest("details.think > summary"); if (s) s.parentElement.dataset.touched = "1"; });
@@ -447,9 +449,29 @@ function editMsg(m) {
 }
 
 const input = $("#input");
+/* 답변이 끝나면 입력창에 '다음에 물어볼 말' 추천 (Tab 또는 → 로 채우기) */
+const INPUT_PH = input.placeholder;
+let suggestion = "", suggestSeq = 0;
+function setSuggestion(t) {
+  suggestion = t || "";
+  input.placeholder = suggestion ? `${suggestion}    ⇥ Tab` : INPUT_PH;
+  input.classList.toggle("suggest", !!suggestion);
+}
+async function loadSuggestion() {
+  const seq = ++suggestSeq, conv = curConv;
+  setSuggestion("");
+  if (!conv || S.config.suggest === false) return;
+  try {
+    const r = await api("suggest", { body: { conv_id: conv, incognito: incog } });
+    if (seq === suggestSeq && conv === curConv && !busy && !input.value) setSuggestion(r.text);
+  } catch { /* 추천은 없어도 됨 */ }
+}
 function autoGrow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 240) + "px"; }
 input.addEventListener("input", () => { autoGrow(); updateRouteHint(); });
 input.addEventListener("keydown", e => {
+  if (suggestion && !input.value && !e.isComposing && (e.key === "Tab" || e.key === "ArrowRight") && !e.shiftKey) {
+    e.preventDefault(); input.value = suggestion; setSuggestion(""); autoGrow(); updateRouteHint(); return;
+  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 
@@ -530,6 +552,7 @@ function openSettings(sec) {
   $("#s-key").value = ""; $("#s-key").placeholder = S.config.has_key ? "저장된 키 사용 중 (바꾸려면 입력)" : "비워 두면 키 없이 연결";
   $("#s-savekey").checked = !!S.config.save_key;
   $("#s-ctx").value = S.config.context || 0;
+  $("#s-suggest").checked = S.config.suggest !== false;
   renderSettingsStatus(); renderRoles(); renderAppList(); $("#s-probe-out").innerHTML = "";
   showSec(sec || "conn"); openModal("settings");
   if (sec === "mcp") { loadMcp(); loadCatalog(); }
@@ -564,7 +587,7 @@ $("#s-connect").onclick = async () => {
 };
 $("#s-save").onclick = async () => {
   const roles = {}; for (const s of $$("#s-roles select")) roles[s.dataset.role] = s.value;
-  const body = { roles, context: parseInt($("#s-ctx").value || "0", 10) || 0, save_key: $("#s-savekey").checked };
+  const body = { roles, context: parseInt($("#s-ctx").value || "0", 10) || 0, save_key: $("#s-savekey").checked, suggest: $("#s-suggest").checked };
   if ($("#s-key").value) body.api_key = $("#s-key").value;
   S = await api("settings", { body });
   if ($("#s-url").value.trim() && $("#s-url").value.trim() !== S.config.base_url) { $("#s-connect").click(); return; }
@@ -642,6 +665,28 @@ function frameOf(win) { return $$(".app-frame").find(f => f.contentWindow === wi
 function postTheme(frame) {
   try { frame.contentWindow.postMessage({ __addi: 1, type: "theme", theme: currentTheme() }, "*"); } catch { /* 아직 로드 전 */ }
 }
+/* 앱이 MCP 도구를 쓸 때: 앱 탭 위에 승인 카드·진행 표시 */
+function appToolEvent(frame, ev, runId) {
+  const view = frame.closest(".view");
+  let box = $(".app-tools", view);
+  if (!box) { box = h("div", { class: "app-tools" }); view.append(box); }
+  if (ev.t === "approve") {
+    box.querySelector(`[data-call="${CSS.escape(ev.id)}"]`)?.remove();
+    const card = approveCard(ev, runId); card.dataset.call = ev.id;
+    box.append(card);
+    if (activeTab !== view.dataset.app) {
+      const t = S.tabs.find(x => x.id === view.dataset.app);
+      toast(`‘${t ? t.name : "앱"}’ 탭에서 MCP 도구 승인을 기다리고 있습니다.`, 4500);
+    }
+  } else if (ev.t === "tool_start") {
+    box.querySelector(`[data-call="${CSS.escape(ev.id)}"]`)?.remove();
+    box.append(h("div", { class: "app-tool-run", "data-call": ev.id }, h("span", { class: "spin" }), " 🔌 " + (ev.summary || ev.name)));
+  } else if (ev.t === "tool") {
+    box.querySelector(`[data-call="${CSS.escape(ev.id)}"]`)?.remove();
+  } else if (ev.t === "end") {
+    box.innerHTML = "";
+  }
+}
 window.addEventListener("message", async e => {
   const frame = frameOf(e.source), d = e.data;
   if (!frame || !d || d.__addi !== 1 || !d.method) return;
@@ -651,17 +696,32 @@ window.addEventListener("message", async e => {
   try {
     switch (d.method) {
       case "chat": case "chatStream": {
-        const sid = appId + ":" + d.id; let text = "", think = "", err = "";
+        const sid = appId + ":" + d.id; let text = "", think = "", err = "", runId = "";
         const ctrl = new AbortController(); bridgeStreams.set(d.id, { sid, ctrl });
         await sse("bridge/chat", { ...p, stream_id: sid }, ev => {
           if (ev.t === "text") text += ev.v;
           else if (ev.t === "think") think += ev.v;
           else if (ev.t === "retro") { think += text; text = ""; }
           else if (ev.t === "error") err = ev.v;
-          if (d.method === "chatStream") reply({ event: ev });
+          else if (ev.t === "run") runId = ev.run_id;
+          appToolEvent(frame, ev, runId);
+          if (d.method === "chatStream" || /^(tool|tool_start|approve)$/.test(ev.t)) reply({ event: ev });
         }, ctrl.signal).catch(x => { if (x.name !== "AbortError") err = x.message; });
-        bridgeStreams.delete(d.id);
+        bridgeStreams.delete(d.id); appToolEvent(frame, { t: "end" });
         if (err && !text) reply({ error: err }); else reply({ result: text.trim(), think });
+        break;
+      }
+      case "tools": { const r = await api("bridge/tools"); reply({ result: r.tools }); break; }
+      case "callTool": {
+        const sid = appId + ":" + d.id; let result = null, err = "", runId = "";
+        await sse("bridge/tool", { name: p.name, args: p.args, stream_id: sid }, ev => {
+          if (ev.t === "run") runId = ev.run_id;
+          else if (ev.t === "result") result = ev.v;
+          else if (ev.t === "error") err = ev.v;
+          appToolEvent(frame, ev, runId);
+        }).catch(x => { err = x.message; });
+        appToolEvent(frame, { t: "end" });
+        if (err) reply({ error: err }); else reply({ result });
         break;
       }
       case "stop": {

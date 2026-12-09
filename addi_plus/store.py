@@ -37,7 +37,7 @@ def resource_dir() -> Path:
 DEFAULTS = {
     "base_url": "http://llm.add.ai", "api_key": "", "save_key": False, "theme": "system",
     "roles": {"chat": "", "vision": "", "ocr": "", "image": "", "embed": ""}, "context": 0,
-    "tool_mode": "", "code_mode": "ask", "recent_folders": [],
+    "tool_mode": "", "code_mode": "ask", "recent_folders": [], "suggest": True,
 }
 
 
@@ -58,7 +58,7 @@ class Config:
         return self.session_key
 
     def update(self, d: dict):
-        for k in ("base_url", "save_key", "theme", "context", "tool_mode", "code_mode", "recent_folders"):
+        for k in ("base_url", "save_key", "theme", "context", "tool_mode", "code_mode", "recent_folders", "suggest"):
             if k in d:
                 self.data[k] = d[k]
         if "api_key" in d:

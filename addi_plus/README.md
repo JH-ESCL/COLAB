@@ -10,6 +10,7 @@
   - 이미지 첨부 → Gemma
   - “…그려줘” → Z-Image
   - 파일(PDF·Word·Excel·PPT·한글·텍스트·이미지)을 첨부할 수 있습니다.
+  - 답변이 끝나면 입력창에 다음에 물어볼 말을 흐리게 추천합니다. Tab(또는 →)을 누르면 채워집니다. 설정 → 연결·모델에서 끌 수 있습니다.
   - 생각 과정은 접어서 보여 줍니다.
   - 다시 생성, 질문 고치기, 대화 검색·고정·삭제를 지원합니다.
   - **🕶 시크릿 대화**: 목록·기록에 남지 않고, 나가면 첨부 파일까지 지워집니다.
@@ -75,7 +76,14 @@ const img = await addi.image("a cute robot");          // {b64, mime}
 addi.copy(text); addi.toast("완료"); await addi.saveFile("결과.txt", text);
 await addi.store.set("key", value); await addi.store.get("key");
 addi.onTheme(t => ...);  // CSS 변수: --addi-bg, --addi-text, --addi-accent …
+
+// MCP 도구 (설정 → MCP에 연결한 서버). 도구를 쓸 때마다 앱 탭 위에 승인 카드가 뜹니다.
+const tools = await addi.tools();                              // [{name, server, tool, description, inputSchema}]
+const text = await addi.callTool("filesystem/read_text_file", { path: "C:\\메모.txt" });   // 직접 호출
+const ans = await addi.chat({ prompt: "이 폴더 문서 요약해줘", tools: true });                // AI가 도구를 골라 씀
+await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev.t, ev.summary) });  // 서버 고르기·진행 알림
 ```
+- 대화에서 “○○ 앱 만들어줘”로 만들 때도, 연결된 MCP 도구 목록을 AI에게 알려 줘서 필요하면 앱이 그 도구를 쓰도록 만듭니다.
 - 탭 이름은 `<title>`에서 가져옵니다.
 - 탭 아이콘은 `<meta name="addi-icon" content="📊">`로 정합니다.
 

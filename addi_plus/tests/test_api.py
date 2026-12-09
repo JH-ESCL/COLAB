@@ -212,6 +212,21 @@ class TestServer(Base):
         r = self.call("/api/bridge/image", {"prompt": "robot"})
         self.assertTrue(base64.b64decode(r["b64"]).startswith(b"\x89PNG"))
 
+    def test_08b_suggest_next(self):
+        self.call("/api/connect", {})
+        ev = self.call("/api/chat", {"text": "파이썬 리스트 정렬 방법"})
+        cid = next(e for e in ev if e["t"] == "meta")["conv_id"]
+        self.assertEqual(self.call("/api/suggest", {"conv_id": cid})["text"], "예시도 하나 보여줘")   # '사용자:'·따옴표 정리
+        self.call("/api/chat", {"conv_id": cid, "text": "감사합니다"})
+        self.assertEqual(self.call("/api/suggest", {"conv_id": cid})["text"], "")                    # 끝난 대화
+        self.assertEqual(self.call("/api/suggest", {"conv_id": "없음"})["text"], "")
+        self.call("/api/settings", {"suggest": False})
+        try:
+            self.call("/api/chat", {"conv_id": cid, "text": "다시"})
+            self.assertEqual(self.call("/api/suggest", {"conv_id": cid})["text"], "")
+        finally:
+            self.call("/api/settings", {"suggest": True})
+
     def test_09_probe(self):
         r = self.call("/api/probe?full=1")
         names = {c["name"]: c for c in r["checks"]}

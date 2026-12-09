@@ -56,6 +56,14 @@ def main():
         pg.wait_for_selector("#btn-send:not([hidden])")
         assert pg.locator(".msg.ai details.think").first.is_visible(), "생각 과정"
         assert pg.locator(".conv").count() == 1, "대화 목록"
+        # 답변 뒤 입력창에 다음 질문 추천 → Tab으로 채우기
+        pg.wait_for_selector("#input.suggest", timeout=10000)
+        assert "예시도 하나 보여줘" in pg.get_attribute("#input", "placeholder")
+        pg.screenshot(path=str(OUT / "01b_suggest.png"))
+        pg.focus("#input")
+        pg.keyboard.press("Tab")
+        assert pg.input_value("#input") == "예시도 하나 보여줘", pg.input_value("#input")
+        pg.fill("#input", "")
         # 첨부(텍스트+이미지) → 비전 모델
         pg.set_input_files("#file-input", [str(sample), str(pic)])
         pg.wait_for_function("document.querySelectorAll('#attach-list .fchip:not(.busy)').length === 2")
@@ -232,6 +240,38 @@ def main():
         pg.wait_for_selector("#btn-send:not([hidden])")
         time.sleep(0.3)
         pg.screenshot(path=str(OUT / "20_mcp_chat.png"))
+
+        # HTML 앱에서 MCP 도구: addi.tools() · addi.callTool() (승인 카드는 앱 탭 위에)
+        tool_app = Path(tempfile.mkdtemp()) / "tools.html"
+        tool_app.write_text("""<!doctype html><html><head><title>도구 앱</title><meta name="addi-icon" content="🔌">
+<style>body{background:var(--addi-bg);color:var(--addi-text);font-family:sans-serif;padding:30px}</style></head>
+<body><h2>MCP 도구 앱</h2><button id=l>도구 목록</button> <button id=c>2+3 계산</button> <button id=a>AI에게(도구 사용)</button>
+<pre id=o></pre><pre id=r></pre><pre id=s></pre>
+<script>
+l.onclick=async()=>{o.textContent=(await addi.tools()).map(t=>t.server+'/'+t.tool).join(', ');};
+c.onclick=async()=>{try{r.textContent='결과='+await addi.callTool('calc/add',{a:2,b:3});}catch(e){r.textContent='오류 '+e.message;}};
+a.onclick=async()=>{const seen=[];s.textContent=await addi.chat({prompt:'2랑 3 더해줘',tools:['calc'],onTool:e=>seen.push(e.t)})+' / '+seen.join(',');};
+</script></body></html>""", encoding="utf-8")
+        core.apps.add("도구 앱", tool_app.read_text(encoding="utf-8"), "🔌", app_id="app_tools")
+        pg.evaluate("refreshTabs()")
+        pg.click(".tab[data-id=app_tools]")
+        fr = pg.frame_locator(".view.on iframe")
+        fr.locator("#l").click()
+        fr.locator("#o").filter(has_text="calc/add").wait_for(timeout=10000)
+        fr.locator("#c").click()
+        pg.wait_for_selector(".view.on .app-tools .tcard.approve", timeout=10000)
+        pg.screenshot(path=str(OUT / "20b_app_tool_approve.png"))
+        pg.click(".view.on .app-tools .tcard.approve .btn.primary")
+        fr.locator("#r").filter(has_text="결과=5").wait_for(timeout=10000)
+        fr.locator("#a").click()
+        pg.wait_for_selector(".view.on .app-tools .tcard.approve", timeout=10000)
+        pg.click(".view.on .app-tools .tcard.approve .btn.primary")
+        fr.locator("#s").filter(has_text="결과는 5입니다").wait_for(timeout=10000)
+        assert "approve" in fr.locator("#s").inner_text() and "tool" in fr.locator("#s").inner_text()
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "20c_app_tool_done.png"))
+        assert not pg.locator(".view.on .app-tools > *").count()
+        pg.click(".tab[data-id=chat]")
 
         # MATLAB·Simulink Agentic Toolkit (대역 서버): 자동 찾기 → 연결 → 스킬 + Simulink 도구
         from test_mcp import fake_matlab_install
