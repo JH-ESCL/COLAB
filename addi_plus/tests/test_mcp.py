@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -366,7 +367,10 @@ class TestMatlab(Base):
 
     def test_detect_and_connect(self):
         fk = fake_matlab_install(Path(tempfile.mkdtemp()))
-        info = mcp.detect_matlab(fk["appdata"], [fk["pf"]])
+        real_which = mcp.shutil.which
+        # 이 PC에 실제 MATLAB이 PATH에 있으면 결과에 끼어들므로 가린다(가짜 설치만 본다).
+        with mock.patch.object(mcp.shutil, "which", lambda c, *a, **k: None if c == "matlab" else real_which(c, *a, **k)):
+            info = mcp.detect_matlab(fk["appdata"], [fk["pf"]])
         self.assertTrue(info["found"])
         self.assertTrue(info["server"].endswith(("matlab-mcp-server.exe", "matlab-mcp-server")))
         self.assertIn("simulink-agentic-toolkit", info["tools"])

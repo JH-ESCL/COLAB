@@ -238,8 +238,11 @@ def main():
         pg.click(".cat-card:has-text('파일 탐색')")
         pg.wait_for_selector("#cat-form:not([hidden]) input[data-key=folder]")
         pg.screenshot(path=str(OUT / "17b_mcp_catalog_form.png"))
+        n_err = len(errors)
         pg.click("#cat-form .btn.primary")                 # 폴더를 안 넣으면 안내
         pg.wait_for_selector("#toast.show:has-text('폴더')")
+        # 서버가 일부러 400으로 거절한 것이므로 이 단계의 '400' 콘솔 오류는 빼고 센다.
+        errors[n_err:] = [e for e in errors[n_err:] if "status of 400" not in e]
         pg.click("#cat-form .icon-btn")
         # 아무 형식 붙여넣기: 명령줄 → 미리 보기 → 시험 연결 → 추가
         cmdline = f'"{sys.executable}" "{ROOT / 'tests' / 'mock_mcp.py'}"'
@@ -311,6 +314,8 @@ a.onclick=async()=>{const seen=[];s.textContent=await addi.chat({prompt:'2랑 3 
         pg.fill("#ml-server", fk["runner"])
         pg.click("#mcp-save")
         pg.wait_for_selector(".mcp-row:has-text('matlab'):has-text('스킬 1개')", timeout=20000)
+        # '스킬 1개'는 연결 중에도 보이므로, 도구가 실제로 붙을 때까지 기다린 뒤 질문한다.
+        pg.wait_for_selector(".mcp-row:has-text('matlab'):has-text('연결됨')", timeout=30000)
         pg.screenshot(path=str(OUT / "23_matlab_connected.png"))
         pg.keyboard.press("Escape")
         pg.click("#btn-new")
