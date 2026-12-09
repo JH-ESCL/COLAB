@@ -44,6 +44,14 @@ def agent_reply(msgs: list) -> tuple[str, object]:
         plan = [("write_file", {"path": "make_chart.py", "content": script}),
                 ("run_command", {"command": "python make_chart.py"})]
         done = "분기별 매출 차트를 `chart.html`로 만들었습니다. 오른쪽 미리보기에서 확인하세요."
+    elif "앱" in task:
+        plan = [("write_file", {"path": "timer.html", "content": "<!doctype html><html><head><title>타이머</title>"
+                                "<meta name=\"addi-icon\" content=\"⏱\"></head><body>타이머</body></html>"}),
+                ("add_app", {"path": "timer.html"})]
+        done = "타이머 앱을 탭에 추가했습니다."
+    elif "더해" in task:
+        plan = [("mcp_calc_add", {"a": 2, "b": 3})]
+        done = "MCP 계산 결과는 5입니다."
     elif "밖" in task:
         plan = [("read_file", {"path": "../secret.txt"})]
         done = "작업 폴더 밖은 읽을 수 없습니다."
@@ -65,6 +73,11 @@ def png(w=64, h=64, rgb=(91, 76, 240)) -> bytes:
 
 def answer_for(model: str, messages: list) -> tuple[str, str]:
     """(생각, 답변)"""
+    if "앱 제작 도우미" in str(messages[0].get("content")):
+        req = messages[-1]["content"]
+        color = "red" if "빨갛" in req else "blue"
+        return "구조 설계", ("```html\n<!doctype html><html><head><title>계산기</title><meta name=\"addi-icon\" content=\"🧮\">"
+                         f"<style>body{{color:{color}}}</style></head><body><div id=a>1+1=2</div></body></html>\n```")
     last = messages[-1]["content"]
     has_img = isinstance(last, list) and any(p.get("type") == "image_url" for p in last)
     text = last if isinstance(last, str) else " ".join(p.get("text", "") for p in last if p.get("type") == "text")
@@ -164,6 +177,26 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.write(f"data: {json.dumps({'choices': [{'delta': d}]}, ensure_ascii=False)}\n\n".encode())
             self.wfile.write(f'data: {{"choices":[{{"delta":{{}},"finish_reason":"{fin}"}}]}}\n\ndata: [DONE]\n\n'.encode())
             return
+        if any(n.startswith("mcp_") for n in tool_names):      # 대화 탭 + MCP 도구
+            last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user")
+            results = [m for m in msgs[last_user:] if m["role"] == "tool"]
+            if "더해" in str(msgs[last_user]["content"]):
+                if not results:
+                    deltas = [{"content": "계산해 볼게요."},
+                              {"tool_calls": [{"index": 0, "id": "m1", "function": {"name": "mcp_calc_add",
+                                                                                   "arguments": '{"a": 2, "b": 3}'}}]}]
+                    fin = "tool_calls"
+                else:
+                    deltas = [{"content": f"결과는 {results[-1]['content']}입니다."}]
+                    fin = "stop"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for d in deltas:
+                    self.wfile.write(f"data: {json.dumps({'choices': [{'delta': d}]}, ensure_ascii=False)}\n\n".encode())
+                self.wfile.write(f'data: {{"choices":[{{"delta":{{}},"finish_reason":"{fin}"}}]}}\n\ndata: [DONE]\n\n'.encode())
+                return
+            body["tools"] = None
         if body.get("tools"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import agent
 import llm
 import loaders
+import mcp
+from plugins import Plugins
 import roles as R
 from store import AUTHOR, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
 
@@ -52,6 +54,7 @@ class Core:
         self.home = home or app_home()
         self.cfg = Config(self.home)
         self.store = Store(self.home)
+        self.mem = Store(self.home, memory=True, fallback=self.store)   # 시크릿 대화: 디스크에 남지 않음
         self.apps = Apps(self.home)
         self.token = secrets.token_urlsafe(24)
         self.models: list[dict] = []
@@ -64,6 +67,15 @@ class Core:
         self.py_env = agent.python_env(self.home)
         self.preview_key = secrets.token_urlsafe(12)
         self.execs: dict[str, bool] = {}
+        self.mcp = mcp.Manager(self.home, self.py_env.get("path_add", ""))
+        self.plugins = Plugins(self.home, self.apps, self.mcp)
+        self.chat_always: list[str] = []
+
+    def extra_instructions(self) -> str:
+        return "\n".join(x for x in (self.plugins.instructions(), self.mcp.instructions()) if x)
+
+    def store_for(self, incognito) -> Store:
+        return self.mem if incognito else self.store
 
     # ------------------------------------------------------------ 연결
     def connect(self, base_url: str | None = None, api_key: str | None = None) -> dict:
@@ -118,7 +130,8 @@ class Core:
         return {"config": self.cfg.public(), "models": self.models, "kind": self.kind, "error": self.conn_error,
                 "connected": bool(self.models), "roles": self.cfg.data["roles"], "role_labels": R.ROLE_LABEL,
                 "chat_models": [m["id"] for m in self.models if not any(x in m["id"].lower() for x in R.NOT_CHAT)],
-                "tabs": self.apps.tabs(), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
+                "tabs": self.apps.tabs(), "commands": self.plugins.commands(),
+                "mcp_tools": len(self.mcp.tool_defs()[1]), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
 
     def ctx_for(self, model: str) -> int | None:
         if self.cfg.data.get("context"):
@@ -132,7 +145,7 @@ class Core:
         return {"num_ctx": self.ctx_for(model) if self.kind == "ollama" else None, "kind": self.kind}
 
     # ------------------------------------------------------------ 파일
-    def upload(self, name: str, data: bytes) -> dict:
+    def upload(self, name: str, data: bytes, incognito: bool = False) -> dict:
         ext = Path(name).suffix.lower()
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         with tempfile.TemporaryDirectory() as td:
@@ -153,7 +166,7 @@ class Core:
                     name = Path(name).stem + ".jpg"
             elif res.status == loaders.EMPTY and ext == ".pdf":
                 note = "글자가 없는 PDF(스캔본) — 페이지 이미지로 첨부하면 OCR로 읽을 수 있습니다"
-        return self.store.save_file(name, data, mime, kind, text, note)
+        return self.store_for(incognito).save_file(name, data, mime, kind, text, note)
 
 
 def public_file(f: dict | None) -> dict | None:
@@ -165,7 +178,11 @@ def public_file(f: dict | None) -> dict | None:
 # ================================================================ 대화 처리
 def build_messages(core: Core, conv: dict, model: str) -> list[dict]:
     vision = model == core.cfg.data["roles"].get("vision") or any(x in model.lower() for x in R.ROLES["vision"])
-    out = [{"role": "system", "content": SYSTEM_PROMPT.format(today=time.strftime("%Y-%m-%d"))}]
+    sys_p = SYSTEM_PROMPT.format(today=time.strftime("%Y-%m-%d"))
+    extra = core.extra_instructions()
+    if extra:
+        sys_p += "\n\n## 추가 지침 (플러그인·MCP)\n" + extra[:6000]
+    out = [{"role": "system", "content": sys_p}]
     msgs = conv["messages"]
     for i, m in enumerate(msgs):
         if m["role"] not in ("user", "assistant") or (m["role"] == "assistant" and not m["content"]):
@@ -196,7 +213,7 @@ def build_messages(core: Core, conv: dict, model: str) -> list[dict]:
     return out
 
 
-def _ocr_images(core: Core, conv: dict) -> None:
+def _ocr_images(core: Core, conv: dict, st: Store) -> None:
     """비전 모델이 없고 OCR 모델만 있을 때: 마지막 질문의 이미지를 글자로 바꿔 붙인다."""
     ocr_model = core.cfg.data["roles"].get("ocr")
     last = conv["messages"][-1]
@@ -208,28 +225,29 @@ def _ocr_images(core: Core, conv: dict) -> None:
             except llm.LLMError:
                 continue
             f["kind"], f["text"] = "text", txt
-            core.store._x("UPDATE files SET text=? WHERE id=?", (txt, f["id"]))
+            st._x("UPDATE files SET text=? WHERE id=?", (txt, f["id"]))
 
 
 def chat_events(core: Core, body: dict):
     """POST /api/chat → SSE 이벤트를 만든다."""
     text = (body.get("text") or "").strip()
     fids = [f for f in (body.get("files") or []) if isinstance(f, str)]
+    st = core.store_for(body.get("incognito"))
     cid = body.get("conv_id") or ""
-    conv = core.store.conv(cid) if cid else None
+    conv = st.conv(cid) if cid else None
     if not conv:
-        cid = core.store.new_conv(_title(text) or "새 대화")
+        cid = st.new_conv(_title(text) or "새 대화")
     if body.get("regen_from"):          # 다시 생성: 해당 답변부터 지움
-        core.store.truncate_from(cid, int(body["regen_from"]))
+        st.truncate_from(cid, int(body["regen_from"]))
     elif body.get("edit_id"):           # 질문 고치기: 해당 질문부터 지우고 새로 넣음
-        core.store.truncate_from(cid, int(body["edit_id"]))
-        core.store.add_message(cid, "user", text, files=fids)
+        st.truncate_from(cid, int(body["edit_id"]))
+        st.add_message(cid, "user", text, files=fids)
     else:
         if not text and not fids:
             yield {"t": "error", "v": "질문을 입력하세요."}
             return
-        core.store.add_message(cid, "user", text, files=fids)
-    conv = core.store.conv(cid)
+        st.add_message(cid, "user", text, files=fids)
+    conv = st.conv(cid)
     if not conv["messages"] or conv["messages"][-1]["role"] != "user":
         yield {"t": "error", "v": "다시 생성할 질문이 없습니다."}
         return
@@ -240,8 +258,18 @@ def chat_events(core: Core, body: dict):
     core.stops[cid] = False
     yield {"t": "meta", "conv_id": cid, "user_id": last["id"], "title": conv["title"]}
 
-    # 그림 그리기 요청 → 이미지 생성 모델
     chosen = body.get("model") or "auto"
+    # 앱·기능 만들기 요청 → HTML 앱을 만들어 탭에 추가
+    prev_app = next((m["meta"]["app"] for m in reversed(conv["messages"]) if m["role"] == "assistant"
+                     and (m.get("meta") or {}).get("app") and core.apps.html(m["meta"]["app"]["id"]) is not None), None)
+    if not has_img and (chosen == "app" or (chosen == "auto" and (
+            R.wants_app(last["content"]) or (prev_app and R.wants_app_edit(last["content"]))))):
+        t = last["content"]
+        yield from app_events(core, st, cid, last,
+                              prev_app if prev_app and (R.wants_app_edit(t) or not R.wants_app(t)) else None)
+        return
+
+    # 그림 그리기 요청 → 이미지 생성 모델
     if chosen == "image" or (chosen == "auto" and roles.get("image") and R.wants_image(last["content"]) and not has_img):
         if not roles.get("image"):
             yield {"t": "error", "v": "그림을 그릴 수 있는 모델(Z-Image 등)이 서버에 없습니다."}
@@ -260,8 +288,8 @@ def chat_events(core: Core, body: dict):
         except llm.LLMError as e:
             yield {"t": "error", "v": str(e)}
             return
-        f = core.store.save_file(f"그림_{time.strftime('%H%M%S')}.png", img, "image/png", "image", note=prompt)
-        mid = core.store.add_message(cid, "assistant", "요청하신 그림입니다.", files=[f["id"]], model=roles["image"],
+        f = st.save_file(f"그림_{time.strftime('%H%M%S')}.png", img, "image/png", "image", note=prompt)
+        mid = st.add_message(cid, "assistant", "요청하신 그림입니다.", files=[f["id"]], model=roles["image"],
                                      meta={"prompt": prompt})
         yield {"t": "image", "file": public_file(f)}
         yield {"t": "text", "v": "요청하신 그림입니다."}
@@ -277,38 +305,215 @@ def chat_events(core: Core, body: dict):
     if has_img and model != roles.get("vision") and roles.get("ocr") and not any(
             x in model.lower() for x in R.ROLES["vision"]):
         yield {"t": "status", "v": "이미지 속 글자를 읽는 중(OCR)…"}
-        _ocr_images(core, conv)
+        _ocr_images(core, conv, st)
     yield {"t": "model", "v": model}
     messages = build_messages(core, conv, model)
-    think, answer, finish = [], [], "stop"
+    defs, table = ([], {}) if body.get("no_tools") or core.cfg.data.get("tool_mode") == "text" else core.mcp.tool_defs()
+    run = ChatRun(core, cid, table)
+    if defs:
+        core.runs[run.id] = run
+        yield {"t": "run", "run_id": run.id}
+    think, answer, finish, tools_used = [], [], "stop", []
     try:
-        for ev in llm.stream(url, key, model, messages, temperature=float(body.get("temperature", 0.4)),
-                             should_stop=lambda: core.stops.get(cid, False), **core.stream_args(model)):
-            if ev["t"] == "think":
-                think.append(ev["v"])
-            elif ev["t"] == "text":
-                answer.append(ev["v"])
-            elif ev["t"] == "retro":
-                think, answer = think + answer, []
-            elif ev["t"] == "done":
-                finish = ev["finish"]
-                continue
-            elif ev["t"] == "tool_calls":
-                continue
-            yield ev
+        for step in range(CHAT_MAX_STEPS):
+            calls, seg = [], []
+            try:
+                for ev in llm.stream(url, key, model, messages, tools=defs or None,
+                                     temperature=float(body.get("temperature", 0.4)),
+                                     should_stop=lambda: core.stops.get(cid, False), **core.stream_args(model)):
+                    if ev["t"] == "think":
+                        think.append(ev["v"])
+                    elif ev["t"] == "text":
+                        answer.append(ev["v"])
+                        seg.append(ev["v"])
+                    elif ev["t"] == "retro":
+                        think, answer = think + answer, []
+                    elif ev["t"] == "done":
+                        finish = ev["finish"]
+                        continue
+                    elif ev["t"] == "tool_calls":
+                        calls = ev["v"]
+                        continue
+                    yield ev
+            except llm.LLMError as e:
+                m = str(e).lower()
+                if defs and step == 0 and not answer and ("tool" in m or "function" in m) \
+                        and not isinstance(e, llm.ContextTooLong):
+                    defs = []          # 서버가 도구 호출을 받지 않음 → 도구 없이 다시
+                    yield {"t": "notice", "v": "이 서버는 도구 호출을 받지 않아 MCP 도구 없이 답합니다."}
+                    continue
+                raise
+            if not calls or core.stops.get(cid):
+                break
+            messages.append({"role": "assistant", "content": "".join(seg),
+                             "tool_calls": [{"id": c["id"], "type": "function",
+                                             "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                                            for c in calls]})
+            for c in calls:
+                item = {"type": "tool", "id": c["id"], "name": c["name"]}
+                try:
+                    args = json.loads(c["arguments"] or "{}") if isinstance(c["arguments"], str) else (c["arguments"] or {})
+                    if not isinstance(args, dict):
+                        raise ValueError
+                except ValueError:
+                    args = None
+                if args is None or c["name"] not in table:
+                    out = "도구 인자를 읽을 수 없습니다." if args is None else f"없는 도구입니다: {c['name']}"
+                    item.update(icon="🔌", summary=c["name"], ok=False, output=out)
+                elif core.stops.get(cid):
+                    out = "사용자가 멈춰서 실행하지 않음"
+                    item.update(icon="🔌", summary=c["name"], ok=False, output=out)
+                else:
+                    out = yield from agent.mcp_call(run, c, args, item, table, core.mcp, core.chat_always)
+                rec = {k: v for k, v in item.items() if k != "t"}
+                rec["output"] = agent.clip(str(rec.get("output", "")), 4000)
+                tools_used.append(rec)
+                yield dict(rec, t="tool")
+                messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": out})
+            if answer and not answer[-1].endswith("\n"):
+                answer.append("\n\n")
+                yield {"t": "text", "v": "\n\n"}
+        else:
+            yield {"t": "notice", "v": f"도구는 한 번에 {CHAT_MAX_STEPS}단계까지만 사용합니다."}
     except llm.ContextTooLong as e:
         yield {"t": "error", "v": f"대화나 첨부 파일이 너무 깁니다. 새 대화를 시작하거나 파일을 줄여 주세요.\n{e}"}
         return
     except llm.LLMError as e:
-        if answer:
-            mid = core.store.add_message(cid, "assistant", "".join(answer), "".join(think), model=model,
-                                         meta={"finish": "error"})
+        if answer or tools_used:
+            mid = st.add_message(cid, "assistant", "".join(answer), "".join(think), model=model,
+                                 meta={"finish": "error", "tools": tools_used})
             yield {"t": "done", "msg_id": mid, "model": model, "finish": "error"}
         yield {"t": "error", "v": str(e)}
         return
-    mid = core.store.add_message(cid, "assistant", "".join(answer).strip(), "".join(think).strip(), model=model,
-                                 meta={"finish": finish})
+    finally:
+        core.runs.pop(run.id, None)
+    meta = {"finish": finish}
+    if tools_used:
+        meta["tools"] = tools_used
+    mid = st.add_message(cid, "assistant", "".join(answer).strip(), "".join(think).strip(), model=model, meta=meta)
     yield {"t": "done", "msg_id": mid, "model": model, "finish": finish}
+
+
+CHAT_MAX_STEPS = 8
+
+APP_MAKER = """당신은 ADDi+ 앱 제작 도우미입니다. 사용자의 요청을 ADDi+ 탭 안에서 바로 쓸 수 있는 HTML 앱 하나로 만듭니다.
+
+규칙
+- 출력은 ```html 코드 블록 하나뿐입니다. 앞뒤 설명은 쓰지 마세요.
+- <!doctype html>로 시작하는 완전한 한 파일. CSS·JS는 모두 안에 넣고, 외부 CDN·폰트·이미지 주소는 쓰지 마세요(사내망에서 막힐 수 있음).
+- <title>에 짧은 앱 이름(한국어, 12자 이내), <meta name="addi-icon" content="이모지 하나">를 넣으세요.
+- 화면 글자는 한국어. 깔끔하고 여백 있는 디자인, 창 크기에 맞게 반응형.
+- 색은 CSS 변수를 쓰세요: var(--addi-bg), var(--addi-surface), var(--addi-subtle), var(--addi-border), var(--addi-text),
+  var(--addi-muted), var(--addi-accent), var(--addi-accent-soft), var(--addi-danger). (밝은/어두운 테마가 자동 적용됨)
+- 이 앱은 샌드박스 iframe에서 실행됩니다: localStorage·쿠키·alert/prompt·window.open·fetch 외부 호출은 쓰지 마세요.
+  저장은 await addi.store.set(키, 값) / await addi.store.get(키, 기본값), 알림은 addi.toast(글), 파일 저장은 await addi.saveFile(이름, 내용).
+- AI가 필요한 기능(요약, 번역, 분류, 글쓰기, 이미지 설명 등)은 ADDi+ SDK의 회사 모델을 쓰세요(이미 window.addi로 들어 있음):
+{sdk}
+- 버그 없이 바로 동작해야 합니다. 빈 화면·자리표시 기능 없이 요청한 기능을 실제로 구현하세요.
+"""
+APP_EDIT = "\n\n지금 있는 앱의 전체 코드입니다. 사용자의 요청대로 고친 뒤 고친 전체 HTML 파일을 출력하세요.\n```html\n{html}\n```"
+
+
+def extract_html(text: str) -> str:
+    m = re.search(r"```(?:html|HTML)?\s*\n(.*?)(?:```|$)", text, re.S)
+    body = (m.group(1) if m else text).strip()
+    i = body.lower().find("<!doctype")
+    if i < 0:
+        i = body.lower().find("<html")
+    if i > 0:
+        body = body[i:]
+    j = body.lower().rfind("</html>")
+    if j >= 0:
+        body = body[: j + 7]
+    return body if "<" in body and ("<body" in body.lower() or "<script" in body.lower() or "<div" in body.lower()) else ""
+
+
+def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
+    """대화에서 '○○ 앱 만들어줘' → 회사 모델로 HTML 앱을 만들어 탭에 추가(prev가 있으면 그 앱을 고침)."""
+    roles = core.cfg.data["roles"]
+    model = roles.get("chat")
+    if not model:
+        yield {"t": "error", "v": "사용할 대화 모델이 없습니다. 설정에서 서버에 연결하세요."}
+        return
+    url, key = core.cfg.data["base_url"], core.cfg.api_key
+    sdk_doc = (WEB / "sdk.js").read_text(encoding="utf-8").split("*/", 1)[0].replace("/*", "").strip()
+    system = APP_MAKER.format(sdk=sdk_doc)
+    old = core.apps.html(prev["id"]) if prev else None
+    if old:
+        system += APP_EDIT.format(html=old[:60000])
+    yield {"t": "model", "v": model}
+    yield {"t": "status", "v": ("앱을 고치는 중…" if old else "앱을 만드는 중…")}
+    parts, think, last_ping, finish = [], [], time.time(), "stop"
+    try:
+        for ev in llm.stream(url, key, model, [{"role": "system", "content": system},
+                                                {"role": "user", "content": last["content"]}],
+                             temperature=0.3, max_tokens=16000, should_stop=lambda: core.stops.get(cid, False),
+                             **core.stream_args(model)):
+            if ev["t"] == "text":
+                parts.append(ev["v"])
+            elif ev["t"] == "think":
+                think.append(ev["v"])
+            elif ev["t"] == "retro":
+                think, parts = think + parts, []
+            elif ev["t"] == "done":
+                finish = ev["finish"]
+            if time.time() - last_ping > 0.7:
+                last_ping = time.time()
+                n = len("".join(parts))
+                yield {"t": "status", "v": (f"앱 코드를 쓰는 중… {n:,}자" if n else "앱 구조를 생각하는 중…")}
+    except llm.LLMError as e:
+        yield {"t": "error", "v": str(e)}
+        return
+    if core.stops.get(cid):
+        yield {"t": "error", "v": "멈췄습니다."}
+        return
+    html = extract_html("".join(parts))
+    if not html:
+        msg = "앱 코드를 만들지 못했습니다. 요청을 조금 더 구체적으로 다시 말씀해 주세요."
+        mid = st.add_message(cid, "assistant", msg + "\n\n" + "".join(parts)[:3000], model=model)
+        yield {"t": "text", "v": msg}
+        yield {"t": "done", "msg_id": mid, "model": model}
+        return
+    if "</html>" not in html.lower() and finish == "length":
+        yield {"t": "notice", "v": "코드가 길어 끝부분이 잘렸을 수 있습니다. 동작하지 않으면 ‘더 간단하게 다시 만들어줘’라고 해 보세요."}
+    meta = html_meta(html)
+    name = (meta.get("name") or (prev or {}).get("name") or _title(last["content"])[:12] or "새 앱")[:30]
+    icon = meta.get("icon") or (prev or {}).get("icon") or "🧩"
+    app = core.apps.add(name, html, icon, app_id=prev["id"] if old else None)
+    info = {"id": app["id"], "name": app["name"], "icon": app["icon"], "updated": bool(old)}
+    text = (f"**{app['icon']} {app['name']}** 앱을 {'고쳤습니다' if old else '만들어 왼쪽 탭 목록에 추가했습니다'}. "
+            f"탭을 눌러 바로 써 보세요.\n\n고칠 점이 있으면 이 대화에서 이어서 말씀해 주세요 (예: “버튼을 더 크게 해줘”).")
+    mid = st.add_message(cid, "assistant", text, "".join(think).strip(), model=model,
+                         meta={"app": info, "size": len(html)})
+    yield {"t": "app", "app": info, "tabs": core.apps.tabs()}
+    yield {"t": "text", "v": text}
+    yield {"t": "done", "msg_id": mid, "model": model}
+
+
+class ChatRun:
+    """대화 탭에서 MCP 도구를 쓸 때의 승인 대기 상태(코딩 탭 agent.Run과 같은 모양)."""
+
+    def __init__(self, core: Core, cid: str, table: dict):
+        self.core, self.cid, self.table = core, cid, table
+        self.id = "c" + uuid.uuid4().hex[:11]
+        self.waiting: dict[str, dict] = {}
+
+    @property
+    def stop(self) -> bool:
+        return self.core.stops.get(self.cid, False)
+
+    @stop.setter
+    def stop(self, v: bool):
+        self.core.stops[self.cid] = bool(v)
+
+    def decide(self, call_id: str, decision: str, note: str = ""):
+        w = self.waiting.get(call_id)
+        if w:
+            w["decision"], w["note"] = decision, note
+            w["event"].set()
+
+    def needs_approval(self, name: str) -> bool:
+        return not (self.table.get(name, ("", "", False))[2] or name in self.core.chat_always)
 
 
 def _title(text: str) -> str:
@@ -591,8 +796,9 @@ class Handler(BaseHTTPRequestHandler):
                     b = self.body()
                     return self.json({"id": core.store.new_conv(b.get("title") or "새 대화", b.get("kind") or "chat")})
             cid = seg[1]
+            st = core.store_for(q.get("incognito"))
             if method == "GET":
-                c = core.store.conv(cid)
+                c = st.conv(cid)
                 if not c:
                     return self.err("없는 대화", 404)
                 for m in c["messages"]:
@@ -602,7 +808,10 @@ class Handler(BaseHTTPRequestHandler):
                 core.store.update_conv(cid, **{k: v for k, v in self.body().items() if k in ("title", "pinned")})
                 return self.json({"ok": True})
             if method == "DELETE":
-                core.store.delete_conv(cid)
+                if st is core.mem:          # 시크릿 대화를 나감: 대화와 그 파일을 모두 지움
+                    for fid in st.own_file_ids(cid):
+                        st.delete_file(fid)
+                st.delete_conv(cid)
                 return self.json({"ok": True})
         if head == "chat" and method == "POST":
             return self.sse(chat_events(core, self.body()))
@@ -614,9 +823,24 @@ class Handler(BaseHTTPRequestHandler):
             data = base64.b64decode(b.get("b64") or "")
             if len(data) > MAX_UPLOAD:
                 raise ValueError("파일이 너무 큽니다(최대 60MB).")
-            return self.json(public_file(core.upload(b.get("name") or "file", data)))
+            return self.json(public_file(core.upload(b.get("name") or "file", data, bool(b.get("incognito")))))
+        if head == "incognito_files" and method == "POST":   # 보내지 않은 시크릿 첨부 지우기
+            for fid in self.body().get("ids") or []:
+                core.mem.delete_file(str(fid))
+            return self.json({"ok": True})
+        if head == "approve" and method == "POST":
+            b = self.body()
+            run = core.runs.get(b.get("run_id") or "")
+            if not run:
+                raise ValueError("이미 끝난 작업입니다.")
+            run.decide(b.get("call_id") or "", b.get("decision") or "no", (b.get("note") or "")[:500])
+            return self.json({"ok": True})
+        if head == "mcp":
+            return self._mcp(method, seg[1:])
+        if head == "plugins":
+            return self._plugins(method, seg[1:])
         if head == "files" and len(seg) == 2 and method == "GET":
-            f = core.store.file(seg[1])
+            f = core.mem.file(seg[1])        # 시크릿 → 일반 순서로 찾음
             if not f:
                 return self.err("없는 파일", 404)
             try:
@@ -629,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
         if head == "save" and method == "POST":
             b = self.body()
             if b.get("file_id"):
-                f = core.store.file(b["file_id"]) or {}
+                f = core.mem.file(b["file_id"]) or {}
                 name, data = f.get("name") or "file", Path(f["path"]).read_bytes() if f else b""
             else:
                 name, data = b.get("name") or "파일.txt", base64.b64decode(b.get("b64") or "")
@@ -674,6 +898,56 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"tabs": core.apps.tabs()})
         return self.err("없는 API", 404)
 
+
+    def _mcp(self, method: str, seg: list):
+        core, m = self.core, self.core.mcp
+        if not seg:
+            if method == "GET":
+                return self.json({"servers": m.status(), "node": bool(_which("npx")), "uv": bool(_which("uvx"))})
+            if method == "POST":
+                b = self.body()
+                if b.get("json"):
+                    names = m.import_json(b["json"])
+                else:
+                    cfg = {k: b.get(k) for k in ("command", "args", "env", "url", "headers", "cwd")}
+                    names = [m.upsert(b.get("name") or "server", cfg)]
+                for n in names:
+                    threading.Thread(target=m.client, args=(n,), daemon=True).start()
+                return self.json({"added": names, "servers": m.status()})
+        name = seg[0]
+        if len(seg) == 1 and method == "DELETE":
+            m.remove(name)
+            return self.json({"servers": m.status()})
+        if len(seg) == 2 and seg[1] == "restart" and method == "POST":
+            m.stop(name)
+            c = m.client(name)          # 연결이 끝날 때까지 기다림
+            return self.json({"ok": c.status == "on", "error": c.error, "servers": m.status()})
+        if len(seg) == 2 and seg[1] == "toggle" and method == "POST":
+            b = self.body()
+            m.set_flags(name, b.get("enabled"), b.get("auto"))
+            if b.get("enabled"):
+                threading.Thread(target=m.client, args=(name,), daemon=True).start()
+            return self.json({"servers": m.status()})
+        return self.err("없는 API", 404)
+
+    def _plugins(self, method: str, seg: list):
+        pl = self.core.plugins
+        if not seg:
+            if method == "GET":
+                return self.json({"plugins": pl.list()})
+            if method == "POST":
+                b = self.body()
+                info = pl.install(b.get("name") or "plugin.zip", base64.b64decode(b.get("b64") or ""))
+                self.core.mcp.start_all()
+                return self.json({"plugin": info, "plugins": pl.list(), "tabs": self.core.apps.tabs()})
+        if len(seg) == 1 and method == "DELETE":
+            pl.remove(seg[0])
+            return self.json({"plugins": pl.list(), "tabs": self.core.apps.tabs()})
+        if len(seg) == 1 and method == "POST":
+            pl.set_enabled(seg[0], bool(self.body().get("enabled")))
+            self.core.mcp.start_all()
+            return self.json({"plugins": pl.list(), "tabs": self.core.apps.tabs()})
+        return self.err("없는 API", 404)
 
     def _workspace_file(self, cid: str, key: str, rel: str):
         """미리보기: 작업 폴더의 파일을 그대로 보여 준다. 상대 경로(css·js·이미지)도 이어서 열린다.
@@ -807,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
         if seg == ["always"] and method == "POST":
             b = self.body()
             sess = agent.Session(core.home, b.get("id") or "")
-            sess.always = [x for x in (b.get("always") or []) if x in agent.TOOL_NAMES]
+            sess.always = [x for x in (b.get("always") or []) if x in agent.TOOL_NAMES or str(x).startswith("mcp_")]
             sess.save()
             return self.json(sess.public())
         if len(seg) == 1 and method == "GET":
@@ -817,6 +1091,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(dict(agent.Session(core.home, seg[0]).public(), title=conv["title"],
                                   preview=f"/ws/{seg[0]}/{core.preview_key}/"))
         return self.err("없는 API", 404)
+
+
+def _which(cmd: str) -> str:
+    import os
+    import shutil
+    return shutil.which(cmd) or (shutil.which(cmd + ".cmd") if os.name == "nt" else "") or ""
 
 
 def agent_text_ext() -> set:
@@ -864,6 +1144,9 @@ def start(core: Core | None = None, port: int = 0):
     srv = make_server(core, port)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=_safe_connect, args=(core,), daemon=True).start()
+    core.mcp.start_all()
+    import atexit
+    atexit.register(core.mcp.stop_all)
     return core, srv, f"http://127.0.0.1:{srv.server_address[1]}/"
 
 

@@ -123,6 +123,7 @@ function toolCard(it, opts = {}) {
   if (isEdit && it.diff) body.append(diffEl(it.diff));
   if (it.output && !(isEdit && it.ok)) body.append(h("pre", { text: it.output }));
   if (it.name === "run_command" && it.command && !it.output) body.append(h("pre", { text: "> " + it.command }));
+  if (it.mcp && it.args && it.args !== "{}") body.prepend(h("pre", { class: "args", text: it.args }));
   const open = isEdit || (!it.ok && !running) || opts.open;
   body.hidden = !open || !body.children.length;
   const card = h("div", { class: "tcard" },
@@ -132,6 +133,7 @@ function toolCard(it, opts = {}) {
       st),
     body);
   if (it.files && it.files.length) card.append(madeRow(it.files));
+  if (it.app && it.ok) card.append(appRow(it.app));
   return card;
 }
 function madeRow(files) {
@@ -140,21 +142,27 @@ function madeRow(files) {
   if (files.length > 8) row.append(h("span", { text: `외 ${files.length - 8}개` }));
   return row;
 }
-function approveCard(ev) {
+function appRow(app) {
+  return h("div", { class: "app-made" }, h("span", { class: "ai-ico", text: app.icon || "🧩" }),
+    h("span", {}, h("b", { text: app.name }), h("span", { class: "muted", text: app.updated ? " 앱을 고쳤습니다" : " 앱을 탭에 추가했습니다" })),
+    h("button", { class: "btn primary", text: "열기", onclick: () => openAppTab(app.id) }));
+}
+function approveCard(ev, runId) {
   const card = toolCard(ev, { running: false, open: true });
   card.classList.add("approve");
   $(".st", card).textContent = "승인 대기"; $(".st", card).className = "st";
   if (ev.name === "run_command") { const b = $(".tb2", card); b.innerHTML = ""; b.append(h("pre", { text: "> " + ev.command })); b.hidden = false; }
+  if (ev.mcp) $(".tb2", card).hidden = false;
   const note = h("input", { placeholder: "거부할 때 이유나 다른 방법을 적어도 됩니다 (선택)" });
-  const label = ev.name === "run_command" ? "이 명령을 실행할까요?" : ev.name === "write_file" ? "이 파일을 쓸까요?" : "이렇게 고칠까요?";
+  const label = ev.mcp ? "이 MCP 도구를 사용할까요?" : ev.name === "run_command" ? "이 명령을 실행할까요?" : ev.name === "write_file" ? "이 파일을 쓸까요?" : "이렇게 고칠까요?";
   const send = async decision => {
     $$("button", ask).forEach(b => b.disabled = true);
-    try { await api("code/approve", { body: { run_id: C.run.id, call_id: ev.id, decision, note: note.value } }); }
+    try { await api("approve", { body: { run_id: runId || C.run.id, call_id: ev.id, decision, note: note.value } }); }
     catch (e) { toast(e.message); }
   };
   const ask = h("div", { class: "ask" }, h("b", { text: label }),
     h("button", { class: "btn primary", text: "허용", onclick: () => send("yes") }),
-    h("button", { class: "btn", text: ev.name === "run_command" ? "명령 실행 항상 허용" : "파일 수정 항상 허용", title: "이 작업(대화) 동안 다시 묻지 않음", onclick: () => send("always") }),
+    h("button", { class: "btn", text: ev.mcp ? "이 도구 항상 허용" : ev.name === "run_command" ? "명령 실행 항상 허용" : "파일 수정 항상 허용", title: ev.mcp ? "ADDi+를 끌 때까지 이 도구는 다시 묻지 않음" : "이 작업(대화) 동안 다시 묻지 않음", onclick: () => send("always") }),
     h("button", { class: "btn danger", text: "거부", onclick: () => send("no") }), note);
   card.append(ask);
   setTimeout(() => $(".btn.primary", ask).focus(), 50);
@@ -222,6 +230,7 @@ async function cSend() {
           const c = toolCard(ev);
           if (cards[ev.id]) cards[ev.id].replaceWith(c); else box.insertBefore(c, status);
           cards[ev.id] = c; setStatus("다음 단계 생각하는 중…"); cScroll();
+          if (ev.ok && ev.app) { const v = $(`.view[data-app="${CSS.escape(ev.app.id)}"]`); if (v) v.remove(); refreshTabs().catch(() => {}); toast(`${ev.app.icon} ${ev.app.name} 앱을 탭에 ${ev.app.updated ? "업데이트" : "추가"}했습니다`); }
           if (ev.ok && ev.path) noteView(ev.path);
           for (const f of (ev.files || []).slice().reverse()) noteView(f);
           break;
@@ -242,8 +251,8 @@ async function cSend() {
   if (lastView) pOpen(lastView);
   if (P.tab === "files") pFiles();
 }
-function notifyApproval() {
-  if (activeTab !== "code") toast("코딩 탭에서 승인을 기다리고 있습니다.", 4000);
+function notifyApproval(tab = "code") {
+  if (activeTab !== tab) toast(`${tab === "code" ? "코딩" : "대화"} 탭에서 승인을 기다리고 있습니다.`, 4000);
 }
 function cBusy(on) { $("#c-send").hidden = on; $("#c-stop").hidden = !on; }
 $("#c-send").onclick = cSend;

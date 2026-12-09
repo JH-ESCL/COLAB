@@ -96,11 +96,16 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, kind
 
 
 class Store:
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, memory: bool = False, fallback: "Store | None" = None):
         self.home = home
-        (home / "files").mkdir(exist_ok=True)
+        self.memory, self.fallback = memory, fallback
+        # 시크릿(메모리) 저장소의 파일은 따로 두고, 시작할 때 남은 것을 지운다(비정상 종료 대비)
+        self.files_dir = home / ("incognito" if memory else "files")
+        if memory:
+            shutil.rmtree(self.files_dir, ignore_errors=True)
+        self.files_dir.mkdir(exist_ok=True)
         self.lock = threading.RLock()
-        self.db = sqlite3.connect(str(home / "addi.db"), check_same_thread=False)
+        self.db = sqlite3.connect(":memory:" if memory else str(home / "addi.db"), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
@@ -170,10 +175,26 @@ class Store:
         self._x("DELETE FROM messages WHERE conv_id=? AND id>=?", (cid, msg_id))
 
     # 파일
+    def delete_file(self, fid: str):
+        """이 저장소에 있는 파일만 지운다(시크릿 저장소가 일반 파일을 지우지 않도록)."""
+        r = self._x("SELECT path FROM files WHERE id=?", (fid,)).fetchone()
+        if r:
+            try:
+                Path(r["path"]).unlink()
+            except OSError:
+                pass
+            self._x("DELETE FROM files WHERE id=?", (fid,))
+
+    def own_file_ids(self, cid: str) -> list[str]:
+        ids = []
+        for r in self._x("SELECT files FROM messages WHERE conv_id=?", (cid,)).fetchall():
+            ids += json.loads(r["files"] or "[]")
+        return ids
+
     def save_file(self, name: str, data: bytes, mime: str, kind: str, text: str = "", note: str = "") -> dict:
         fid = uuid.uuid4().hex[:16]
         safe = re.sub(r'[\\/:*?"<>|]+', "_", name)[-120:] or "file"
-        p = self.home / "files" / f"{fid}_{safe}"
+        p = self.files_dir / f"{fid}_{safe}"
         p.write_bytes(data)
         self._x("INSERT INTO files(id,name,mime,kind,path,text,size,created,note) VALUES(?,?,?,?,?,?,?,?,?)",
                 (fid, name, mime, kind, str(p), text, len(data), time.time(), note))
@@ -182,7 +203,7 @@ class Store:
     def file(self, fid: str) -> dict | None:
         r = self._x("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
         if not r:
-            return None
+            return self.fallback.file(fid) if self.fallback else None
         d = dict(r)
         d["chars"] = len(d["text"] or "")
         return d

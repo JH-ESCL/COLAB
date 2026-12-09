@@ -65,6 +65,7 @@ async function loadState() {
   renderTabs();
   renderConn();
   renderModelPick();
+  renderMcpBadge();
   $("#author").textContent = S.author; $("#ver").textContent = "v" + S.version; $("#home-path").textContent = "데이터 폴더: " + S.home;
 }
 
@@ -185,6 +186,7 @@ function renderModelPick() {
     sel.append(h("option", { value: m, text: m + (role && ["chat", "vision"].includes(role[0]) ? ` · ${S.role_labels[role[0]]}` : "") }));
   }
   if (S.roles.image) sel.append(h("option", { value: "image", text: `그림 그리기 · ${S.roles.image}` }));
+  if (S.roles.chat) sel.append(h("option", { value: "app", text: "🧩 앱 만들기 (탭에 추가)" }));
   sel.value = [...sel.options].some(o => o.value === prev) ? prev : "auto";
   updateRouteHint();
 }
@@ -236,14 +238,16 @@ const pending = []; // 첨부 [{id?, name, kind, busy, note}]
 
 function newChat() {
   if (busy) return;
+  leaveIncog();
   curConv = null; curMsgs = [];
-  $("#chat-title").textContent = "새 대화";
+  $("#chat-title").textContent = incog ? "🕶 시크릿 대화" : "새 대화";
   renderMsgs(); renderConvs(); $("#input").focus();
 }
 $("#btn-new").onclick = newChat;
 
 async function openConv(id) {
   if (busy) { toast("답변이 끝난 뒤에 바꿀 수 있습니다."); return; }
+  if (incog) setIncog(false);
   const c = await api("convs/" + id);
   curConv = id; curMsgs = c.messages;
   $("#chat-title").textContent = c.title;
@@ -284,7 +288,10 @@ function aiEl(m, isLast) {
   el.append(think);
   const body = h("div", { class: "md" });
   el.append(body);
+  const mt = m.meta || {};
+  if (mt.tools && mt.tools.length) el.insertBefore(h("div", { class: "chat-tools" }, mt.tools.map(t => toolCard(t))), body);
   setMD(body, m.content || "");
+  if (mt.app) el.append(appRow(mt.app));
   for (const f of m.files || []) if (f.kind === "image") el.append(genImg(f));
   if (m.meta && m.meta.finish === "length") el.append(h("div", { class: "muted small", text: "⚠ 답변이 길이 제한으로 잘렸습니다." }));
   if (m.meta && m.meta.finish === "stopped") el.append(h("div", { class: "muted small", text: "⏹ 중간에 멈춘 답변입니다." }));
@@ -348,7 +355,7 @@ async function send(opts = {}) {
   if (!S.connected && !opts.regen_from) {
     toast("LLM 서버에 연결되지 않았습니다. 설정을 확인하세요.");
   }
-  const body = { conv_id: curConv, text, files, model: $("#model-pick").value, ...opts };
+  const body = { conv_id: curConv, text, files, model: $("#model-pick").value, incognito: incog, ...opts };
   if (!opts.regen_from && !opts.edit_id) {
     curMsgs.push({ id: "tmp", role: "user", content: text, files: pending.map(f => ({ ...f })) });
     $("#input").value = ""; autoGrow(); pending.length = 0; renderPending();
@@ -365,15 +372,17 @@ async function send(opts = {}) {
   const ctrl = new AbortController();
   busy = { ctrl, convId: curConv };
   setBusy(true);
-  let answer = "", thinking = "", raf = 0, failed = "";
+  let answer = "", thinking = "", raf = 0, failed = "", runId = "";
+  const tbox = h("div", { class: "chat-tools" }), cards = {};
+  el.insertBefore(tbox, md);
   const paint = () => { raf = 0; setMD(md, answer); md.classList.add("cursor"); tb.textContent = thinking; scrollBottom(); };
   const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
   try {
     await sse("chat", body, ev => {
       switch (ev.t) {
         case "meta":
-          busy.convId = curConv = ev.conv_id; $("#chat-title").textContent = ev.title;
-          if (!convs.some(c => c.id === ev.conv_id)) loadConvs();
+          busy.convId = curConv = ev.conv_id; $("#chat-title").textContent = incog ? "🕶 " + ev.title : ev.title;
+          if (!incog && !convs.some(c => c.id === ev.conv_id)) loadConvs();
           break;
         case "model": $(".mname", el).textContent = ev.v; break;
         case "status": $("span:last-child", status).textContent = ev.v; break;
@@ -386,6 +395,18 @@ async function send(opts = {}) {
           if (!answer && think.open && !think.dataset.touched) think.open = false;
           answer += ev.v; status.hidden = true; schedule(); break;
         case "image": el.insertBefore(genImg(ev.file), $(".tools", el)); status.hidden = true; break;
+        case "run": runId = ev.run_id; break;
+        case "approve": { status.hidden = true; const c = approveCard(ev, runId); cards[ev.id] = c; tbox.append(c); scrollBottom(true); notifyApproval("chat"); break; }
+        case "tool_start": case "tool": {
+          const c = toolCard(ev, { running: ev.t === "tool_start" });
+          if (cards[ev.id]) cards[ev.id].replaceWith(c); else tbox.append(c);
+          cards[ev.id] = c; status.hidden = false;
+          $("span:last-child", status).textContent = ev.t === "tool_start" ? "도구 실행 중…" : "결과를 보고 답하는 중…"; scrollBottom(); break;
+        }
+        case "app":
+          S.tabs = ev.tabs; if (ev.app.updated) { const v = $(`.view[data-app="${CSS.escape(ev.app.id)}"]`); if (v) v.remove(); }
+          renderTabs(); renderAppList(); toast(`${ev.app.icon} ${ev.app.name} 앱을 ${ev.app.updated ? "고쳤습니다" : "탭에 추가했습니다"}`); break;
+        case "notice": el.insertBefore(h("div", { class: "notice", text: "ℹ " + ev.v }), md); break;
         case "error": failed = ev.v; break;
       }
     }, ctrl.signal);
@@ -395,12 +416,12 @@ async function send(opts = {}) {
   cancelAnimationFrame(raf);
   busy = null; setBusy(false);
   if (curConv) {
-    try { const c = await api("convs/" + curConv); curMsgs = c.messages; } catch { /* 무시 */ }
+    try { const c = await api("convs/" + curConv + (incog ? "?incognito=1" : "")); curMsgs = c.messages; } catch { /* 무시 */ }
   }
   renderMsgs();
   if (failed) $("#msgs").append(h("div", { class: "err", text: "⚠ " + failed }));
   scrollBottom(true);
-  loadConvs();
+  if (!incog) loadConvs();
 }
 // 사용자가 생각 과정을 직접 열고 닫으면 자동으로 접지 않는다
 document.addEventListener("click", e => { const s = e.target.closest && e.target.closest("details.think > summary"); if (s) s.parentElement.dataset.touched = "1"; });
@@ -435,6 +456,9 @@ function updateRouteHint() {
   const sel = $("#model-pick").value, hint = $("#route-hint");
   if (sel !== "auto") { hint.textContent = ""; return; }
   const hasImg = pending.some(f => f.kind === "image");
+  if (/(앱|어플|프로그램|기능|도구|툴|계산기|위젯|대시보드|게임|타이머)\S{0,3}\s*(하나\s*|좀\s*|를\s*|을\s*)*(만들어|제작|짜\s?줘|개발해|구현해)/.test(input.value) && S.roles.chat) {
+    hint.textContent = "🧩 앱을 만들어 탭에 추가"; return;
+  }
   const wantsImg = /그려\s?줘|그림\s?(을\s)?(그려|만들어)|이미지\s?(를\s)?(생성|만들어)/.test(input.value);
   if (wantsImg && S.roles.image && !hasImg) hint.textContent = `🎨 그림 그리기 → ${S.roles.image}`;
   else if (hasImg && S.roles.vision) hint.textContent = `🖼 이미지 → ${S.roles.vision}`;
@@ -468,7 +492,7 @@ async function addFiles(files) {
     const item = { name: file.name, kind: /^image\//.test(file.type) ? "image" : "text", busy: true };
     pending.push(item); renderPending();
     try {
-      const f = await api("upload", { body: { name: file.name, b64: await readB64(file) } });
+      const f = await api("upload", { body: { name: file.name, b64: await readB64(file), incognito: incog } });
       Object.assign(item, f, { busy: false });
       if (f.note) toast(`${f.name}: ${f.note}`, 3500);
     } catch (e) {
@@ -673,3 +697,199 @@ async function boot() {
   setInterval(() => api("ping").catch(() => {}), 30000); api("ping").catch(() => {});
 }
 boot();
+
+
+/* ================================================================ 시크릿 대화 */
+let incog = false;
+function setIncog(on) {
+  if (busy) { toast("답변이 끝난 뒤에 바꿀 수 있습니다."); return; }
+  if (!on) leaveIncog();
+  incog = on;
+  document.body.classList.toggle("incog", on);
+  $("#incog-banner").hidden = !on;
+  $("#btn-incog").classList.toggle("on", on);
+  $("#btn-incog").textContent = on ? "🕶 시크릿 끄기" : "🕶 시크릿";
+  curConv = null; curMsgs = []; pending.length = 0; renderPending();
+  $("#chat-title").textContent = on ? "🕶 시크릿 대화" : "새 대화";
+  renderMsgs(); renderConvs(); $("#input").focus();
+}
+function leaveIncog() {
+  if (!incog) return;
+  const ids = pending.filter(f => f.id).map(f => f.id);
+  if (ids.length) api("incognito_files", { body: { ids } }).catch(() => {});
+  if (curConv) api("convs/" + curConv + "?incognito=1", { method: "DELETE" }).catch(() => {});
+  curConv = null; curMsgs = [];
+}
+$("#btn-incog").onclick = () => setIncog(!incog);
+window.addEventListener("beforeunload", leaveIncog);
+
+/* ================================================================ 앱 탭 열기 */
+async function refreshTabs() {
+  const st = await api("state");
+  S.tabs = st.tabs; S.commands = st.commands; S.mcp_tools = st.mcp_tools;
+  renderTabs(); renderAppList(); renderMcpBadge();
+}
+async function openAppTab(id) {
+  const v = $(`.view[data-app="${CSS.escape(id)}"]`); if (v) v.remove();   // 고친 내용이 보이도록 새로 연다
+  try { await refreshTabs(); } catch { /* 무시 */ }
+  if (!S.tabs.some(t => t.id === id)) { toast("앱이 지워졌습니다."); return; }
+  switchTab(id);
+}
+function renderMcpBadge() {
+  const b = $("#mcp-badge"); if (!b) return;
+  b.hidden = !S.mcp_tools; b.textContent = `🔌 도구 ${S.mcp_tools || 0}`;
+  b.onclick = () => openSettings("mcp");
+}
+
+/* ================================================================ MCP·플러그인 설정 */
+let mcpKind = "json", mcpTimer = 0;
+for (const b of $$("#mcp-kind button")) b.onclick = () => {
+  mcpKind = b.dataset.k;
+  for (const x of $$("#mcp-kind button")) x.classList.toggle("on", x === b);
+  for (const d of $$("#mcp-add > div[data-k]")) d.hidden = d.dataset.k !== mcpKind;
+};
+const lines = v => v.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+$("#mcp-save").onclick = async () => {
+  let body;
+  if (mcpKind === "json") body = { json: $("#mcp-json").value.trim() };
+  else if (mcpKind === "stdio") body = { name: $("#mcp-name-s").value.trim() || "server", command: $("#mcp-cmd").value.trim(),
+    args: lines($("#mcp-args").value), env: Object.fromEntries(lines($("#mcp-env").value).map(l => [l.split("=")[0].trim(), l.split("=").slice(1).join("=").trim()])) };
+  else body = { name: $("#mcp-name-h").value.trim() || "server", url: $("#mcp-url").value.trim(),
+    headers: Object.fromEntries(lines($("#mcp-headers").value).map(l => [l.split(":")[0].trim(), l.split(":").slice(1).join(":").trim()])) };
+  try {
+    const r = await api("mcp", { body });
+    toast(`추가했습니다: ${r.added.join(", ")} — 연결 중…`);
+    $("#mcp-add").open = false; $("#mcp-json").value = "";
+    renderMcp(r);
+  } catch (e) { toast(e.message, 4000); }
+};
+async function loadMcp() {
+  try {
+    const [m, p] = await Promise.all([api("mcp"), api("plugins")]);
+    renderMcp(m); renderPlugins(p.plugins);
+  } catch (e) { $("#mcp-list").textContent = e.message; }
+}
+function renderMcp(r) {
+  const box = $("#mcp-list"); box.innerHTML = "";
+  const warn = $("#mcp-warn"); warn.innerHTML = "";
+  const needNode = r.servers.some(s => /찾을 수 없습니다.*Node/.test(s.error));
+  const needUv = r.servers.some(s => /찾을 수 없습니다.*uv/.test(s.error));
+  if (needNode) warn.append(h("div", { class: "status-box bad" }, "⚠ 일부 MCP 서버는 Node.js가 필요합니다. ",
+    h("a", { href: "https://nodejs.org/ko/download", target: "_blank", text: "Node.js LTS 설치" }), " 후 ADDi+를 다시 시작하세요."));
+  if (needUv) warn.append(h("div", { class: "status-box bad" }, "⚠ 일부 MCP 서버는 uv가 필요합니다. 코딩 탭에서 ‘pip install uv’를 실행하거나 ",
+    h("a", { href: "https://docs.astral.sh/uv/getting-started/installation/", target: "_blank", text: "uv 설치 안내" }), "를 참고하세요."));
+  if (!r.servers.length) box.append(h("div", { class: "muted empty-note", text: "아직 연결한 MCP 서버가 없습니다." }));
+  for (const s of r.servers) {
+    const st = !s.enabled ? ["꺼짐", ""] : { on: ["연결됨", "ok"], connecting: ["연결 중…", ""], error: ["오류", "bad"], off: ["대기", ""] }[s.status] || [s.status, ""];
+    const detail = h("div", { class: "mcp-detail", hidden: true },
+      h("div", { class: "muted small", text: s.type === "http" ? s.config.url : [s.config.command, ...(s.config.args || [])].join(" ") }),
+      s.tools.length ? h("ul", { class: "mcp-tools" }, s.tools.map(t => h("li", {}, h("b", { text: t.name }), h("span", { class: "muted", text: " " + t.description })))) : null,
+      s.log ? h("pre", { class: "mcp-log", text: s.log }) : null);
+    const row = h("div", { class: "mcp-row" },
+      h("div", { class: "mcp-top" },
+        h("span", { class: "dot " + st[1] }),
+        h("b", { text: s.name }),
+        s.plugin ? h("span", { class: "tag", text: "플러그인 " + s.plugin }) : null,
+        h("span", { class: "muted small", text: `${st[0]}${s.status === "on" ? ` · 도구 ${s.tools.length}개` : ""}${s.server ? " · " + s.server : ""}` }),
+        h("div", { class: "spacer" }),
+        h("label", { class: "check small", title: "AI가 이 서버 도구를 쓸 때 묻지 않음" },
+          h("input", { type: "checkbox", checked: s.autoApprove, onchange: e => mcpToggle(s.name, { auto: e.target.checked }) }), "자동 허용"),
+        h("label", { class: "check small" },
+          h("input", { type: "checkbox", checked: s.enabled, onchange: e => mcpToggle(s.name, { enabled: e.target.checked }) }), "사용"),
+        h("button", { class: "icon-btn", text: "⋯", title: "더 보기", onclick: e => popMenu(e.clientX, e.clientY, [
+          ["도구·로그 보기", () => { detail.hidden = !detail.hidden; }],
+          ["다시 연결", async () => { toast("다시 연결하는 중…"); try { const x = await api(`mcp/${encodeURIComponent(s.name)}/restart`, { body: {} }); renderMcp(x); toast(x.ok ? "연결했습니다." : "연결 실패: " + x.error, 4000); refreshTabs(); } catch (er) { toast(er.message); } }],
+          ...(s.plugin ? [] : [["삭제", async () => { if (!confirm(`MCP 서버 '${s.name}'을(를) 삭제할까요?`)) return; renderMcp(await api("mcp/" + encodeURIComponent(s.name), { method: "DELETE" })); refreshTabs(); }, "danger"]]),
+        ]) })),
+      s.error && s.enabled ? h("div", { class: "err small", text: s.error }) : null,
+      detail);
+    box.append(row);
+  }
+  clearTimeout(mcpTimer);
+  const waiting = r.servers.some(s => s.enabled && (s.status === "connecting" || s.status === "off"));
+  if (waiting && !$("#settings").hidden && (renderMcp.polls = (renderMcp.polls || 0) + 1) < 90) mcpTimer = setTimeout(loadMcp, 1000);
+  else { renderMcp.polls = 0; refreshTabs().catch(() => {}); }
+}
+async function mcpToggle(name, body) {
+  try { renderMcp(await api(`mcp/${encodeURIComponent(name)}/toggle`, { body })); } catch (e) { toast(e.message); }
+}
+function renderPlugins(list) {
+  const box = $("#plugin-list"); box.innerHTML = "";
+  if (!list.length) box.append(h("div", { class: "muted empty-note", text: "설치한 플러그인이 없습니다." }));
+  for (const p of list) {
+    const parts = [p.mcp.length && `MCP ${p.mcp.length}`, p.apps.length && `앱 ${p.apps.length}`, p.commands.length && `/명령 ${p.commands.length}`].filter(Boolean).join(" · ");
+    box.append(h("div", { class: "mcp-row" }, h("div", { class: "mcp-top" },
+      h("span", { class: "ai-ico", text: p.icon }), h("b", { text: p.name }), h("span", { class: "muted small", text: `v${p.version} ${parts ? "· " + parts : ""}` }),
+      h("div", { class: "spacer" }),
+      h("label", { class: "check small" }, h("input", { type: "checkbox", checked: p.enabled, onchange: async e => {
+        try { const r = await api("plugins/" + p.id, { body: { enabled: e.target.checked } }); S.tabs = r.tabs; renderTabs(); renderPlugins(r.plugins); loadMcp(); } catch (er) { toast(er.message); }
+      } }), "사용"),
+      h("button", { class: "icon-btn", text: "🗑", title: "삭제", onclick: async () => {
+        if (!confirm(`플러그인 '${p.name}'을(를) 삭제할까요? 함께 설치된 앱·MCP 서버도 지워집니다.`)) return;
+        try { const r = await api("plugins/" + p.id, { method: "DELETE" }); S.tabs = r.tabs; renderTabs(); loadMcp(); } catch (er) { toast(er.message); }
+      } })),
+      p.description ? h("div", { class: "muted small", text: p.description }) : null));
+  }
+}
+$("#plugin-install").onclick = () => $("#plugin-file").click();
+$("#plugin-file").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    const r = await api("plugins", { body: { name: f.name, b64: await readB64(f) } });
+    S.tabs = r.tabs; renderTabs(); toast(`플러그인 '${r.plugin.name}'을(를) 설치했습니다.`); loadMcp();
+  } catch (er) { toast(er.message, 4000); }
+};
+for (const b of $$(".th")) if (b.dataset.sec === "mcp") b.addEventListener("click", loadMcp);
+
+/* ================================================================ / 명령 */
+const BUILTIN_CMDS = [
+  { name: "앱", description: "HTML 앱을 만들어 탭에 추가", prompt: "{{input}} 앱 만들어줘" },
+  { name: "그림", description: "그림 그리기", prompt: "{{input}} 그림 그려줘" },
+  { name: "요약", description: "핵심만 세 줄로 요약", prompt: "다음 내용을 핵심만 세 줄로 요약해 줘:\n{{input}}" },
+  { name: "번역", description: "한↔영 번역", prompt: "다음 글을 자연스럽게 번역해 줘 (한국어면 영어로, 그 외는 한국어로):\n{{input}}" },
+];
+let slash = { ta: null, items: [], i: 0 };
+function slashItems(q) {
+  const all = [...(S.commands || []), ...BUILTIN_CMDS.filter(b => !(S.commands || []).some(c => c.name === b.name))];
+  return all.filter(c => c.name.toLowerCase().startsWith(q.toLowerCase())).slice(0, 12);
+}
+function slashUpdate(ta) {
+  const m = /^\/(\S*)$/.exec(ta.value);
+  const menu = $("#slash-menu");
+  if (!m) { menu.hidden = true; slash.ta = null; return; }
+  slash = { ta, items: slashItems(m[1]), i: 0 };
+  if (!slash.items.length) { menu.hidden = true; return; }
+  slashRender();
+  const r = ta.closest(".composer").getBoundingClientRect();
+  menu.style.left = r.left + "px"; menu.style.width = Math.min(r.width, 460) + "px";
+  menu.style.bottom = (window.innerHeight - r.top + 6) + "px";
+  menu.hidden = false;
+}
+function slashRender() {
+  const menu = $("#slash-menu"); menu.innerHTML = "";
+  slash.items.forEach((c, i) => menu.append(h("div", { class: "slash-item" + (i === slash.i ? " on" : ""), onmousedown: e => { e.preventDefault(); slashPick(i); } },
+    h("b", { text: "/" + c.name }), h("span", { class: "muted", text: " " + (c.description || "") }), c.plugin ? h("span", { class: "tag", text: c.plugin }) : null)));
+}
+function slashPick(i) {
+  const c = slash.items[i], ta = slash.ta; if (!c || !ta) return;
+  const [before, after = ""] = c.prompt.split("{{input}}");
+  ta.value = before + after; ta.focus();
+  ta.setSelectionRange(before.length, before.length);
+  $("#slash-menu").hidden = true; slash.ta = null;
+  ta.dispatchEvent(new Event("input"));
+}
+for (const id of ["#input", "#c-input"]) {
+  const ta = $(id); if (!ta) continue;
+  ta.addEventListener("input", () => slashUpdate(ta));
+  ta.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== ta) $("#slash-menu").hidden = true; }, 150));
+}
+document.addEventListener("keydown", e => {    // 문서 캡처 단계: 입력창의 Enter(보내기)보다 먼저 받는다
+  const ta = e.target;
+  {
+    if ($("#slash-menu").hidden || !slash.ta || slash.ta !== ta) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); slash.i = (slash.i + (e.key === "ArrowDown" ? 1 : slash.items.length - 1)) % slash.items.length; slashRender(); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); slashPick(slash.i); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); $("#slash-menu").hidden = true; }
+  }
+}, true);

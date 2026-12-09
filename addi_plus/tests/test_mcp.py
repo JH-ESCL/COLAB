@@ -1,0 +1,212 @@
+"""MCP·플러그인·시크릿 모드 테스트."""
+import base64
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+os.environ["ADDI_HOME"] = tempfile.mkdtemp(prefix="addi_mcp_")
+
+import mcp  # noqa: E402
+import mock_mcp  # noqa: E402
+import server  # noqa: E402
+from test_api import Base  # noqa: E402
+
+MOCK = str(ROOT / "tests" / "mock_mcp.py")
+
+
+class TestClient(unittest.TestCase):
+    def test_stdio(self):
+        c = mcp.Client("calc", {"command": sys.executable, "args": [MOCK]}).start(20)
+        try:
+            self.assertEqual(c.status, "on", c.error)
+            self.assertEqual([t["name"] for t in c.tools], ["add", "echo"])
+            self.assertEqual(c.call("add", {"a": 2, "b": 40}), (True, "42"))
+            self.assertIn("calc", c.instructions)
+        finally:
+            c.close()
+
+    def test_http(self):
+        srv, url = mock_mcp.http_server()
+        try:
+            c = mcp.Client("web", {"url": url}).start(20)
+            self.assertEqual(c.status, "on", c.error)
+            self.assertEqual(c.call("echo", {"text": "안녕"}), (True, "안녕"))
+            c.close()
+        finally:
+            srv.shutdown()
+
+    def test_missing_command(self):
+        c = mcp.Client("x", {"command": "npx-없는-명령"}).start(5)
+        self.assertEqual(c.status, "error")
+        self.assertIn("찾을 수 없습니다", c.error)
+
+
+def plugin_zip() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("myplug/plugin.json", json.dumps({
+            "name": "testplug", "version": "1.0", "description": "시험용",
+            "mcpServers": {"calc": {"command": sys.executable, "args": ["${PLUGIN_DIR}/srv.py"]}},
+            "apps": [{"file": "apps/hi.html", "name": "인사앱", "icon": "👋"}],
+            "commands": [{"name": "요약", "description": "세 줄 요약", "prompt": "요약: {{input}}"}],
+            "instructions": "항상 존댓말."}, ensure_ascii=False))
+        z.write(MOCK, "myplug/srv.py")
+        z.writestr("myplug/apps/hi.html", "<html><head></head><body>hi</body></html>")
+    return buf.getvalue()
+
+
+def evil_zip() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("plugin.json", '{"name": "evil"}')
+        z.writestr("../../escape.txt", "x")
+    return buf.getvalue()
+
+
+class TestApi(Base):
+    def wait_on(self, name, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            s = {x["name"]: x for x in self.call("/api/mcp")["servers"]}
+            if s.get(name, {}).get("status") in ("on", "error"):
+                return s[name]
+            time.sleep(0.2)
+        self.fail("MCP 연결 시간 초과")
+
+    def setUp(self):
+        self.call("/api/connect", {})
+
+    def test_1_mcp_chat_and_code(self):
+        r = self.call("/api/mcp", {"json": json.dumps({"mcpServers": {"calc": {"command": sys.executable,
+                                                                               "args": [MOCK]}}})})
+        self.assertEqual(r["added"], ["calc"])
+        s = self.wait_on("calc")
+        self.assertEqual(s["status"], "on", s["error"])
+        self.assertEqual(len(s["tools"]), 2)
+        self.assertEqual(self.call("/api/state")["mcp_tools"], 2)
+
+        # 승인 필요: 다른 스레드에서 승인
+        def approver():
+            for _ in range(100):
+                for rid, run in list(self.core.runs.items()):
+                    for cid in list(run.waiting):
+                        self.call("/api/approve", {"run_id": rid, "call_id": cid, "decision": "yes"})
+                        return
+                time.sleep(0.05)
+        t = threading.Thread(target=approver)
+        t.start()
+        ev = self.call("/api/chat", {"text": "2랑 3 더해줘"})
+        t.join()
+        kinds = [e["t"] for e in ev]
+        self.assertIn("approve", kinds)
+        tool = next(e for e in ev if e["t"] == "tool")
+        self.assertEqual((tool["ok"], tool["output"]), (True, "5"))
+        self.assertIn("결과는 5입니다", "".join(e["v"] for e in ev if e["t"] == "text"))
+        cid = next(e for e in ev if e["t"] == "meta")["conv_id"]
+        msg = self.call(f"/api/convs/{cid}")["messages"][-1]
+        self.assertEqual(msg["meta"]["tools"][0]["output"], "5")
+
+        # 자동 승인 켜면 묻지 않음
+        self.call("/api/mcp/calc/toggle", {"auto": True})
+        ev = self.call("/api/chat", {"text": "또 더해줘"})
+        self.assertNotIn("approve", [e["t"] for e in ev])
+
+        # 코딩 탭에서도 MCP 도구
+        ws = tempfile.mkdtemp()
+        sess = self.call("/api/code/new", {"workspace": ws})
+        ev = self.call("/api/code/run", {"id": sess["id"], "text": "2와 3 더해", "mode": "ask"})
+        tool = next(e for e in ev if e["t"] == "tool")
+        self.assertEqual(tool["output"], "5")
+        self.assertIn("결과는 5", "".join(e["v"] for e in ev if e["t"] == "text"))
+
+        # 끄기·삭제
+        self.call("/api/mcp/calc/toggle", {"enabled": False})
+        self.assertEqual(self.call("/api/state")["mcp_tools"], 0)
+        self.call("/api/mcp/calc", method="DELETE")
+        self.assertEqual(self.call("/api/mcp")["servers"], [])
+
+    def test_2_plugin(self):
+        with self.assertRaises(Exception):
+            self.call("/api/plugins", {"name": "evil.zip", "b64": base64.b64encode(evil_zip()).decode()})
+        r = self.call("/api/plugins", {"name": "p.zip", "b64": base64.b64encode(plugin_zip()).decode()})
+        self.assertEqual(r["plugin"]["id"], "testplug")
+        self.assertIn("plg_testplug_0", [t["id"] for t in r["tabs"]])
+        st = self.call("/api/state")
+        self.assertEqual(st["commands"][0]["name"], "요약")
+        s = self.wait_on("testplug-calc")
+        self.assertEqual(s["status"], "on", s["error"])
+        self.assertEqual(s["plugin"], "testplug")
+        self.assertIn("항상 존댓말", self.core.extra_instructions())
+        # 끄면 앱·서버 빠짐
+        r = self.call("/api/plugins/testplug", {"enabled": False})
+        self.assertNotIn("plg_testplug_0", [t["id"] for t in r["tabs"]])
+        self.assertEqual(self.call("/api/mcp")["servers"], [])
+        self.call("/api/plugins/testplug", {"enabled": True})
+        self.call("/api/plugins/testplug", method="DELETE")
+        self.assertEqual(self.call("/api/plugins")["plugins"], [])
+
+    def test_3_incognito(self):
+        f = self.call("/api/upload", {"name": "메모.txt", "b64": base64.b64encode("비밀 메모".encode()).decode(),
+                                      "incognito": True})
+        ev = self.call("/api/chat", {"text": "안녕", "files": [f["id"]], "incognito": True, "no_tools": True})
+        cid = next(e for e in ev if e["t"] == "meta")["conv_id"]
+        self.assertNotIn(cid, [c["id"] for c in self.call("/api/convs")])
+        self.assertIsNone(self.core.store.conv(cid))
+        c = self.call(f"/api/convs/{cid}?incognito=1")
+        self.assertEqual(len(c["messages"]), 2)
+        path = Path(self.core.mem.file(f["id"])["path"])
+        self.assertTrue(path.is_file())
+        self.assertIn("incognito", str(path))
+        self.call(f"/api/convs/{cid}?incognito=1", method="DELETE")
+        self.assertFalse(path.exists())
+        self.assertIsNone(self.core.mem.conv(cid))
+
+
+class TestAppMaker(Base):
+    def setUp(self):
+        self.call("/api/connect", {})
+
+    def test_chat_makes_app(self):
+        ev = self.call("/api/chat", {"text": "간단한 계산기 만들어줘"})
+        app = next(e for e in ev if e["t"] == "app")["app"]
+        self.assertEqual((app["name"], app["icon"], app["updated"]), ("계산기", "🧮", False))
+        self.assertIn(app["id"], [t["id"] for t in self.call("/api/state")["tabs"]])
+        r, html = self.call(f"/apps/{app['id']}/", raw=True)
+        self.assertIn(b"1+1=2", html)
+        self.assertIn(b"window.addi", html)       # SDK 주입
+        cid = next(e for e in ev if e["t"] == "meta")["conv_id"]
+        # 같은 대화에서 고치기 → 같은 앱이 바뀜
+        ev = self.call("/api/chat", {"conv_id": cid, "text": "글자를 빨갛게 바꿔줘"})
+        app2 = next(e for e in ev if e["t"] == "app")["app"]
+        self.assertEqual((app2["id"], app2["updated"]), (app["id"], True))
+        self.assertIn("color:red", self.core.apps.html(app["id"]))
+        # 일반 질문은 앱을 만들지 않음
+        ev = self.call("/api/chat", {"text": "앱 만드는 법 알려줘", "no_tools": True})
+        self.assertNotIn("app", [e["t"] for e in ev])
+
+    def test_code_adds_app(self):
+        ws = tempfile.mkdtemp()
+        sess = self.call("/api/code/new", {"workspace": ws})
+        ev = self.call("/api/code/run", {"id": sess["id"], "text": "타이머 앱 만들어줘", "mode": "auto"})
+        tool = [e for e in ev if e["t"] == "tool" and e["name"] == "add_app"][0]
+        self.assertTrue(tool["ok"], tool["output"])
+        self.assertEqual(tool["app"]["name"], "타이머")
+        aid = tool["app"]["id"]
+        self.assertIn(aid, [t["id"] for t in self.call("/api/state")["tabs"]])
+        ev = self.call("/api/code/run", {"id": sess["id"], "text": "앱 다시", "mode": "auto"})
+        tool = [e for e in ev if e["t"] == "tool" and e["name"] == "add_app"][0]
+        self.assertEqual((tool["app"]["id"], tool["app"]["updated"]), (aid, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

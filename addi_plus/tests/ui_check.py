@@ -173,6 +173,66 @@ def main():
         pg.screenshot(path=str(OUT / "15_preview_dark.png"))
         pg.click("#btn-theme")
 
+        # 대화에서 앱 만들기 → 탭 추가 → 열기
+        pg.click(".tab[data-id=chat]")
+        pg.click("#btn-new")
+        pg.fill("#input", "간단한 계산기 만들어줘")
+        assert "앱" in pg.inner_text("#route-hint"), pg.inner_text("#route-hint")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .app-made", timeout=15000)
+        pg.wait_for_selector(".tab .nm:text('계산기')")
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "16_chat_made_app.png"))
+        pg.click(".msg.ai .app-made .btn")
+        pg.frame_locator(".view.on iframe").locator("#a").filter(has_text="1+1=2").wait_for(timeout=5000)
+        pg.click(".tab[data-id=chat]")
+
+        # / 명령 메뉴
+        pg.fill("#input", "/")
+        pg.wait_for_selector("#slash-menu:not([hidden]) .slash-item")
+        pg.screenshot(path=str(OUT / "17_slash.png"))
+        pg.keyboard.press("Enter")
+        assert pg.input_value("#input").endswith("앱 만들어줘"), pg.input_value("#input")
+        pg.fill("#input", "")
+
+        # MCP 서버 추가(JSON 붙여넣기) → 대화에서 도구 사용(승인)
+        import json as _json
+        cfg = _json.dumps({"mcpServers": {"calc": {"command": sys.executable, "args": [str(ROOT / "tests" / "mock_mcp.py")]}}}, indent=1)
+        pg.click("#btn-settings")
+        pg.click(".th[data-sec=mcp]")
+        pg.click("#mcp-add summary")
+        pg.fill("#mcp-json", cfg)
+        pg.click("#mcp-save")
+        pg.wait_for_selector(".mcp-row:has-text('연결됨')", timeout=20000)
+        pg.screenshot(path=str(OUT / "18_mcp_settings.png"))
+        pg.keyboard.press("Escape")
+        pg.wait_for_selector("#mcp-badge:not([hidden])")
+        pg.click("#btn-new")
+        pg.fill("#input", "2랑 3 더해줘")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .tcard.approve", timeout=10000)
+        pg.screenshot(path=str(OUT / "19_mcp_approve.png"))
+        pg.click(".tcard.approve .btn.primary")
+        pg.wait_for_function("[...document.querySelectorAll('.msg.ai .md')].some(e => e.textContent.includes('결과는 5'))", timeout=10000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "20_mcp_chat.png"))
+
+        # 시크릿 대화: 목록에 남지 않음
+        n_convs = pg.locator(".conv").count()
+        pg.click("#btn-incog")
+        assert pg.is_visible("#incog-banner")
+        pg.fill("#input", "비밀 이야기 하나 해도 돼?")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .md", timeout=10000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.3)
+        assert pg.locator(".conv").count() == n_convs, "시크릿 대화가 목록에 생김"
+        pg.screenshot(path=str(OUT / "21_incognito.png"))
+        pg.click("#btn-incog")
+        time.sleep(0.3)
+        assert not core.mem.convs(), "시크릿 대화가 지워지지 않음"
+
         # 좁은 창
         pg.set_viewport_size({"width": 820, "height": 760})
         pg.click(".tab[data-id=chat]")

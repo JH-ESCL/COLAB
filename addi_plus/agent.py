@@ -58,11 +58,16 @@ TOOLS = [
         "빌드·테스트·git·python 실행에 쓴다. 끝나지 않는 서버 실행은 피한다.",
         {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "초 (기본 120, 최대 600)"}},
         ["command"]),
+    _fn("add_app", "작업 폴더의 HTML 파일(CSS·JS 포함 한 파일)을 ADDi+ 왼쪽 탭에 앱으로 추가한다. 같은 파일을 다시 추가하면 "
+        "그 앱이 새 내용으로 바뀐다. 사용자가 '앱/기능/도구를 만들어 달라'고 하면 HTML을 만든 뒤 이 도구로 추가한다.",
+        {"path": {"type": "string", "description": "HTML 파일 경로 (예: app.html)"},
+         "name": {"type": "string", "description": "탭에 보일 이름 (12자 이내)"},
+         "icon": {"type": "string", "description": "이모지 하나"}}, ["path"]),
 ]
 TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
 EDIT_TOOLS = {"edit_file", "write_file"}
 ICON = {"list_dir": "📁", "glob": "🔎", "grep": "🔎", "read_file": "📄", "edit_file": "✏️", "write_file": "📝",
-        "run_command": "▶"}
+        "run_command": "▶", "add_app": "🧩"}
 
 
 class ToolError(ValueError):
@@ -403,7 +408,8 @@ TEXT_PROTOCOL = """
 _TC_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>|```(?:tool|json)\s*\n(\{\s*\"name\".*?\})\s*```", re.S)
 
 
-def parse_text_calls(text: str) -> list[dict]:
+def parse_text_calls(text: str, names=None) -> list[dict]:
+    names = TOOL_NAMES if names is None else names
     calls = []
     for m in _TC_RE.finditer(text or ""):
         raw = m.group(1) or m.group(2)
@@ -416,18 +422,19 @@ def parse_text_calls(text: str) -> list[dict]:
                 continue
         name = d.get("name") or (d.get("function") or {}).get("name")
         args = d.get("arguments", d.get("parameters", {}))
-        if name in TOOL_NAMES:
+        if name in names:
             calls.append({"id": f"t{uuid.uuid4().hex[:8]}", "name": name,
                           "arguments": args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)})
     return calls
 
 
-def tools_text() -> str:
+def tools_text(tools=None) -> str:
     out = []
-    for t in TOOLS:
+    for t in tools or TOOLS:
         f = t["function"]
-        props = ", ".join(f"{k}{'' if k in f['parameters']['required'] else '?'}: {v.get('type')}"
-                          for k, v in f["parameters"]["properties"].items())
+        req = f["parameters"].get("required") or []
+        props = ", ".join(f"{k}{'' if k in req else '?'}: {(v or {}).get('type', 'any')}"
+                          for k, v in (f["parameters"].get("properties") or {}).items())
         out.append(f"- {f['name']}({props}) — {f['description']}")
     return "\n".join(out)
 
@@ -448,12 +455,14 @@ class Session:
         self.ui: list[dict] = d.get("ui", [])
         self.checkpoints: dict[str, dict] = d.get("checkpoints", {})  # 턴 → {상대경로: 원본 또는 None}
         self.always: list[str] = d.get("always", [])
+        self.apps: dict[str, str] = d.get("apps", {})   # 작업 폴더 HTML 경로 → 추가한 앱 ID
 
     def save(self):
         self.path.parent.mkdir(exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"workspace": self.workspace, "llm": self.llm, "ui": self.ui,
-                                   "checkpoints": self.checkpoints, "always": self.always}, ensure_ascii=False),
+                                   "checkpoints": self.checkpoints, "always": self.always,
+                                   "apps": self.apps}, ensure_ascii=False),
                        encoding="utf-8")
         os.replace(tmp, self.path)
 
@@ -483,7 +492,7 @@ class Session:
         return done
 
 
-def system_prompt(ws: Workspace, py: dict, text_mode: bool) -> str:
+def system_prompt(ws: Workspace, py: dict, text_mode: bool, extra_tools=None, extra: str = "") -> str:
     shell = "Windows PowerShell" if IS_WIN else "bash"
     rules = ""
     for name in ("ADDI.md", "AGENTS.md", "CLAUDE.md"):
@@ -511,9 +520,18 @@ Python: {py.get('system') or '확인 안 됨'}
 7. 코드 설명이나 질문에는 도구 없이 바로 답해도 됩니다.
 8. ADDi+ 화면 오른쪽 미리보기에서 HTML·이미지(png/svg)·마크다운·CSV·PDF 파일을 바로 볼 수 있습니다.
    결과를 보여 줄 때는 화면 창을 띄우지 말고 파일로 저장하세요 (matplotlib은 plt.savefig('chart.png'), 웹 화면은 index.html 하나에 CSS·JS 포함).
-   input()처럼 키보드 입력을 기다리는 프로그램은 실행하지 마세요.{rules}"""
+   input()처럼 키보드 입력을 기다리는 프로그램은 실행하지 마세요.
+9. 사용자가 "○○ 앱/기능/도구를 만들어 줘"라고 하면: CSS·JS를 모두 넣은 HTML 파일 하나로 만들고 add_app으로 ADDi+ 탭에 추가합니다.
+   이 앱은 샌드박스 iframe에서 돌아가므로 localStorage·alert·외부 CDN 대신 window.addi SDK를 씁니다:
+   addi.store.get/set(저장), addi.toast(알림), addi.saveFile(이름, 내용), await addi.chat("질문")(회사 AI 모델), addi.image(그림).
+   색은 var(--addi-bg), var(--addi-surface), var(--addi-text), var(--addi-muted), var(--addi-border), var(--addi-accent)를 쓰면
+   밝은/어두운 테마가 자동 적용됩니다. <title>에 앱 이름, <meta name="addi-icon" content="이모지">를 넣습니다.{rules}"""
+    if extra_tools:
+        s += "\n10. 이름이 mcp_로 시작하는 도구는 연결된 MCP 서버(외부 도구)입니다. 필요할 때 사용하세요."
+    if extra:
+        s += "\n\n## 추가 지침 (플러그인·MCP)\n" + extra[:6000]
     if text_mode:
-        s += "\n" + TEXT_PROTOCOL + tools_text()
+        s += "\n" + TEXT_PROTOCOL + tools_text(TOOLS + list(extra_tools or []))
     return s
 
 
@@ -534,6 +552,8 @@ def summarize(name: str, args: dict) -> str:
         return f"쓰기 {a.get('path', '')}"
     if name == "run_command":
         return str(a.get("command", ""))[:200]
+    if name == "add_app":
+        return f"앱 탭 추가 {a.get('name') or ''} ({a.get('path', '')})"
     return name
 
 
@@ -547,6 +567,9 @@ class Run:
         self.stop = False
         self.waiting: dict[str, dict] = {}   # call_id → {"event", "decision", "note"}
         self.turn = str(sum(1 for u in sess.ui if u.get("type") == "user"))
+        mgr = getattr(core, "mcp", None)
+        self.mcp_defs, self.mcp_table = mgr.tool_defs() if mgr else ([], {})
+        self.extra = getattr(core, "extra_instructions", lambda: "")()
 
     def decide(self, call_id: str, decision: str, note: str = ""):
         w = self.waiting.get(call_id)
@@ -555,6 +578,8 @@ class Run:
             w["event"].set()
 
     def needs_approval(self, name: str) -> bool:
+        if name in self.mcp_table:
+            return not (self.mcp_table[name][2] or self.mode == "auto" or name in self.sess.always)
         if name not in EDIT_TOOLS and name != "run_command":
             return False
         if name in self.sess.always or self.mode == "auto":
@@ -576,11 +601,12 @@ class Run:
         try:
             while steps < MAX_STEPS and not self.stop:
                 steps += 1
-                msgs = [{"role": "system", "content": system_prompt(ws, core.py_env, text_mode)}] + _compact(sess.llm)
+                msgs = [{"role": "system", "content": system_prompt(ws, core.py_env, text_mode, self.mcp_defs, self.extra)}] \
+                    + _compact(sess.llm)
                 answer, think, calls, finish = [], [], [], "stop"
                 yield {"t": "step", "n": steps}
                 try:
-                    for ev in llm.stream(url, key, self.model, msgs, tools=None if text_mode else TOOLS,
+                    for ev in llm.stream(url, key, self.model, msgs, tools=None if text_mode else TOOLS + self.mcp_defs,
                                          temperature=0.2, should_stop=lambda: self.stop,
                                          **core.stream_args(self.model)):
                         if ev["t"] == "text":
@@ -608,7 +634,7 @@ class Run:
                     raise
                 text = "".join(answer).strip()
                 if not calls:
-                    calls = parse_text_calls(text)
+                    calls = parse_text_calls(text, TOOL_NAMES | set(self.mcp_table))
                 if text or calls:
                     item = {"role": "assistant", "content": text}
                     if calls and not text_mode:
@@ -671,6 +697,8 @@ class Run:
             self.sess.ui.append({"type": "tool", "name": name, "summary": name, "ok": False, "output": out})
             return out
         item = {"type": "tool", "id": c["id"], "name": name, "icon": ICON.get(name, "🔧"), "summary": summarize(name, args)}
+        if name in self.mcp_table:
+            return (yield from self._call_mcp(c, args, item))
         if name not in TOOL_NAMES:
             out = f"없는 도구입니다: {name}. 사용할 수 있는 도구: {', '.join(sorted(TOOL_NAMES))}"
             item.update(ok=False, output=out)
@@ -689,6 +717,29 @@ class Run:
                 item["path"] = ws.rel(plan[0])
             if name == "run_command":
                 item["command"] = str(args.get("command", ""))
+            if name == "add_app":
+                yield dict(item, t="tool_start")
+                p = ws.path(args.get("path") or "")
+                if not p.is_file() or p.suffix.lower() not in (".html", ".htm"):
+                    raise ToolError(f"HTML 파일이 없습니다: {args.get('path')}")
+                html = read_text(p)[0]
+                from store import html_meta
+                meta = html_meta(html)
+                key = ws.rel(p)
+                prev = self.sess.apps.get(key) if hasattr(self.sess, "apps") else None
+                if prev and self.core.apps.html(prev) is None:
+                    prev = None
+                app = self.core.apps.add(str(args.get("name") or meta.get("name") or p.stem)[:30], html,
+                                         str(args.get("icon") or meta.get("icon") or "🧩"), app_id=prev)
+                self.sess.apps[key] = app["id"]
+                out = f"'{app['name']}' 앱을 ADDi+ 탭에 {'업데이트' if prev else '추가'}했습니다 (id {app['id']})."
+                item.update(ok=True, output=out, app={"id": app["id"], "name": app["name"], "icon": app["icon"],
+                                                      "updated": bool(prev)})
+                ui = dict(item)
+                self.sess.ui.append(ui)
+                self.sess.save()
+                yield dict(ui, t="tool")
+                return out
             if self.needs_approval(name):
                 w = {"event": threading.Event(), "decision": "", "note": ""}
                 self.waiting[c["id"]] = w
@@ -749,6 +800,57 @@ class Run:
         self.sess.save()
         yield dict(ui, t="tool")
         return out
+
+
+    def _call_mcp(self, c: dict, args: dict, item: dict):
+        """MCP 도구 실행(승인 필요 시 묻고)."""
+        out = yield from mcp_call(self, c, args, item, self.mcp_table, self.core.mcp, self.sess.always)
+        ui = dict(item)
+        ui["output"] = clip(ui.get("output", ""), 6000)
+        self.sess.ui.append(ui)
+        self.sess.save()
+        yield dict(ui, t="tool")
+        return out
+
+
+def mcp_label(fn: str, table: dict, args: dict) -> str:
+    server, tool, _ = table[fn]
+    a = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)[:60]}" for k, v in list((args or {}).items())[:4])
+    return f"{server} · {tool}({a})"
+
+
+def mcp_call(run, c: dict, args: dict, item: dict, table: dict, mgr, always: list):
+    """채팅·코딩 공용: 승인 → MCP 도구 호출. item을 채우고 LLM에 돌려줄 글을 반환한다.
+    run은 stop, waiting, needs_approval(name)을 가진다."""
+    import mcp as M
+    name = c["name"]
+    item.update(icon="🔌", summary=mcp_label(name, table, args), mcp=True,
+                args=json.dumps(args, ensure_ascii=False, indent=1)[:3000])
+    if run.needs_approval(name):
+        w = {"event": threading.Event(), "decision": "", "note": ""}
+        run.waiting[c["id"]] = w
+        yield dict(item, t="approve")
+        while not w["event"].wait(0.5):
+            if run.stop:
+                w["decision"] = "no"
+                break
+        run.waiting.pop(c["id"], None)
+        if w["decision"] == "always":
+            if name not in always:
+                always.append(name)
+        elif w["decision"] != "yes":
+            item.update(ok=False, output="거부됨" + (f" — {w['note']}" if w["note"] else ""), denied=True)
+            return "사용자가 이 도구 사용을 거부했습니다." + (f" 사용자 의견: {w['note']}" if w["note"] else
+                                                   " 같은 도구를 다시 시도하지 말고, 어떻게 할지 사용자에게 물어보세요.")
+    yield dict(item, t="tool_start")
+    try:
+        ok, text = mgr.call(name, args, should_stop=lambda: run.stop)
+        out = clip(text)
+        item.update(ok=ok, output=out)
+    except (M.McpError, ValueError, OSError) as e:
+        out = f"MCP 도구 오류: {e}"
+        item.update(ok=False, output=out)
+    return out
 
 
 def _compact(msgs: list[dict], budget: int = 120_000) -> list[dict]:
