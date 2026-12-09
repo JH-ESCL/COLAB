@@ -83,6 +83,8 @@ def gather_context(retriever, topic: str, allowed: set[str] | None, budget: int 
                     cands.append(Hit(r["id"], r["rel"], r["name"], r["loc"], r["text"], r["src"], r["status"], 0.0))
             depth += 1
     for h in cands:
+        if h.src == "title":
+            continue  # 내용 없는 'DRM 파일 제목'은 자료 만들기에 쓰지 않는다(작은 모델이 내용을 지어내는 원인)
         text = h.text[:per_chunk]
         if used + len(text) > budget and hits:
             if used > budget * 0.9:
@@ -99,7 +101,6 @@ COMMON = """당신은 사용자의 폴더 문서를 근거로 자료를 만드�
 - [자료]에 있는 내용만 사용하세요. 자료에 없는 숫자·사실·이름은 절대 만들지 마세요.
 - 각 항목의 "sources"에는 근거가 된 자료 번호(정수)를 넣으세요. 예: [1, 3]
 - '사용자 메모' 자료는 DRM 파일에 사용자가 적은 요약입니다. 사용할 수 있지만 원문이 아님을 감안하세요.
-- '파일 제목' 자료는 내용을 읽을 수 없는 파일입니다. 내용을 추측하지 마세요.
 - 한국어로, 짧고 명확한 문장으로 쓰세요.
 - 출력은 설명 없이 아래 형식의 JSON 하나만 출력하세요. 코드블록(```)도 쓰지 마세요."""
 
@@ -144,7 +145,8 @@ SCHEMAS = {
 def build_messages(kind: str, hits: list[Hit], topic: str, n_slides: int = 7) -> list[dict]:
     schema = SCHEMAS[kind].replace("{n}", str(n_slides))
     blocks = [f"[{i}] 출처: {answer.source_label(h)}\n{h.text.strip()}" for i, h in enumerate(hits, 1)]
-    req = f"주제: {topic}" if topic else "주제: 제공된 자료 전체를 종합"
+    req = (f"주제: {topic}" if topic else
+           "주제: 따로 정하지 않음. [자료] 전체를 종합하고, 자료 내용을 잘 나타내는 제목을 직접 지으세요.")
     return [
         {"role": "system", "content": COMMON + "\n\n" + schema},
         {"role": "user", "content": "[자료]\n" + ("\n\n".join(blocks) or "(자료 없음)") +

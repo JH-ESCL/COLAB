@@ -250,7 +250,10 @@ class TestStudio(Base):
         self.nb.scan(self.conn())
         r = Retriever(self.nb.chunks())
         hits = studio.gather_context(r, "", None, budget=20000)
-        self.assertEqual(len({h.rel for h in hits}), len({row["rel"] for row in r.rows}))  # 파일마다 고르게
+        # 파일마다 고르게, 단 내용 없는 DRM 제목(메모 없는 DRM 파일)은 제외
+        self.assertTrue(all(h.src != "title" for h in hits))
+        readable = {row["rel"] for row in r.rows if row["src"] != "title"}
+        self.assertEqual({h.rel for h in hits}, readable)
         for kind in studio.KINDS:
             with self.subTest(kind=kind):
                 path, data = studio.generate(kind, self.conn(), hits, "")
