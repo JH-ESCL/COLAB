@@ -296,3 +296,8 @@ class TestStudio(Base):
         self.assertEqual(d["sections"][0]["sources"], [1])
         m = studio.normalize("mindmap", {"title": "t", "children": ["문자열 가지", {"name": "이름 키"}]}, 2)
         self.assertEqual([c["title"] for c in m["children"]], ["문자열 가지", "이름 키"])
+        # 작은 모델이 예시의 자리표시 문구를 베낀 경우(실제 Ollama qwen3:1.7b에서 발생) 버린다
+        m = studio.normalize("mindmap", {"title": "요약", "children": [
+            {"title": "계약서", "children": [{"title": "세부 항목(선택)"}, {"title": "<자료에서 뽑은 구체적 내용>"},
+                                           {"title": "월 300만 원"}]}]}, 2)
+        self.assertEqual([c["title"] for c in m["children"][0]["children"]], ["월 300만 원"])

@@ -105,31 +105,37 @@ COMMON = """당신은 사용자의 폴더 문서를 근거로 자료를 만드�
 
 SCHEMAS = {
     "mindmap": """형식 ID: mindmap
-{"title": "중심 주제(15자 이내)",
+{"title": "<중심 주제>",
  "children": [
-   {"title": "큰 가지(15자 이내)", "sources": [1],
-    "children": [{"title": "세부 항목(25자 이내)", "sources": [1], "children": [{"title": "더 세부(선택)", "sources": [2]}]}]}
+   {"title": "<큰 가지 이름>", "sources": [<번호>],
+    "children": [{"title": "<자료에서 뽑은 구체적 내용>", "sources": [<번호>],
+                  "children": [{"title": "<더 구체적인 내용>", "sources": [<번호>]}]}]}
  ]}
-- 큰 가지는 4~7개, 각 가지의 세부 항목은 2~5개. 깊이는 최대 3단계.""",
+- <꺾쇠> 부분은 자리 표시일 뿐입니다. 반드시 [자료]의 실제 내용(숫자·날짜·이름 포함)으로 바꿔 쓰고, 꺾쇠 문구를 그대로 쓰지 마세요.
+- 큰 가지는 4~7개, 각 큰 가지 아래 세부 내용은 2~5개. 깊이는 최대 3단계. 제목은 25자 이내.
+- 예: {"title": "예산", "children": [{"title": "3분기 총 예산 1억 2천만 원", "sources": [3]}]} 처럼 구체적으로.""",
     "infographic": """형식 ID: infographic
-{"title": "제목", "subtitle": "한 줄 요약",
- "stats": [{"value": "숫자나 짧은 값(예: 1억 2천만 원)", "label": "무엇의 값인지", "sources": [1]}],
- "chart": {"title": "차트 제목", "unit": "단위", "labels": ["항목1", "항목2"], "values": [12, 15], "sources": [2]},
- "sections": [{"heading": "소제목", "points": ["핵심 문장", "핵심 문장"], "sources": [1, 3]}],
- "conclusion": "한두 문장 결론"}
+{"title": "<제목>", "subtitle": "<한 줄 요약>",
+ "stats": [{"value": "<자료의 숫자 값>", "label": "<무엇의 값인지>", "sources": [<번호>]}],
+ "chart": {"title": "<차트 제목>", "unit": "<단위>", "labels": ["<항목>", "<항목>"], "values": [<숫자>, <숫자>], "sources": [<번호>]},
+ "sections": [{"heading": "<소제목>", "points": ["<자료에 근거한 핵심 문장>"], "sources": [<번호>]}],
+ "conclusion": "<한두 문장 결론>"}
+- <꺾쇠> 부분은 자리 표시입니다. 반드시 [자료]의 실제 내용으로 바꿔 쓰세요.
 - stats는 자료에 실제로 나온 숫자만 2~4개. 숫자가 없으면 빈 목록.
 - chart는 자료에 비교 가능한 숫자 계열이 있을 때만 넣고, 없으면 null. values는 숫자만.
 - sections는 3~4개, 각 points는 2~4개.""",
     "report": """형식 ID: report
-{"title": "보고서 제목", "summary": "핵심 요약 3~5문장",
- "sections": [{"heading": "1. 소제목", "paragraphs": ["문단"], "bullets": ["요점"], "sources": [1, 2]}],
- "table": {"title": "표 제목", "columns": ["열1", "열2"], "rows": [["값", "값"]], "sources": [3]},
- "conclusion": "결론 및 제언(자료에 근거한 범위에서)"}
+{"title": "<보고서 제목>", "summary": "<핵심 요약 3~5문장>",
+ "sections": [{"heading": "1. <소제목>", "paragraphs": ["<문단>"], "bullets": ["<요점>"], "sources": [<번호>]}],
+ "table": {"title": "<표 제목>", "columns": ["<열 이름>", "<열 이름>"], "rows": [["<값>", "<값>"]], "sources": [<번호>]},
+ "conclusion": "<결론 및 제언(자료에 근거한 범위에서)>"}
+- <꺾쇠> 부분은 자리 표시입니다. 반드시 [자료]의 실제 내용으로 바꿔 쓰세요.
 - sections는 3~6개. bullets가 필요 없으면 빈 목록.
 - table은 자료에 표로 정리할 만한 수치·항목이 있을 때만, 없으면 null.""",
     "slides": """형식 ID: slides
-{"title": "발표 제목", "subtitle": "부제(한 줄)",
- "slides": [{"title": "슬라이드 제목", "bullets": ["요점(40자 이내)"], "notes": "발표자 노트(2~3문장)", "sources": [1]}]}
+{"title": "<발표 제목>", "subtitle": "<부제(한 줄)>",
+ "slides": [{"title": "<슬라이드 제목>", "bullets": ["<자료에 근거한 요점(40자 이내)>"], "notes": "<발표자 노트(2~3문장)>", "sources": [<번호>]}]}
+- <꺾쇠> 부분은 자리 표시입니다. 반드시 [자료]의 실제 내용으로 바꿔 쓰세요.
 - 슬라이드는 {n}장(표지 제외). 각 슬라이드의 bullets는 3~5개.
 - 첫 슬라이드는 개요, 마지막 슬라이드는 요약/결론으로 구성.""",
 }
@@ -168,8 +174,16 @@ def parse_json(text: str) -> dict:
     raise ValueError("JSON 해석 실패")
 
 
+_PLACEHOLDER = re.compile(r"^<[^<>]*>$|^\s*(세부 항목|더 세부|큰 가지|중심 주제|소제목|핵심 문장|요점|문단|제목|값|항목\d*|열\d*)\s*(\(.*\))?\s*$")
+
+
+def is_placeholder(v) -> bool:
+    return bool(_PLACEHOLDER.match(str(v or "").strip()))
+
+
 def _s(v, n: int = 400) -> str:
-    return str(v if v is not None else "").strip()[:n]
+    v = str(v if v is not None else "").strip()
+    return "" if is_placeholder(v) else v[:n]
 
 
 def _srcs(v, n_sources: int) -> list[int]:
@@ -197,8 +211,10 @@ def normalize(kind: str, d: dict, n: int) -> dict:
             if not isinstance(x, dict):
                 return None
             kids = [node(c, depth + 1) for c in _list(x.get("children"))] if depth < 3 else []
-            return {"title": _s(x.get("title") or x.get("name"), 60) or "(제목 없음)",
-                    "sources": _srcs(x.get("sources"), n), "children": [k for k in kids if k][:8]}
+            title = _s(x.get("title") or x.get("name"), 60)
+            if not title and depth > 0:
+                return None  # 자리표시 문구를 그대로 베낀 노드는 버린다
+            return {"title": title or "마인드맵", "sources": _srcs(x.get("sources"), n), "children": [k for k in kids if k][:8]}
         root = node(d, 0)
         root["title"] = root["title"] or "마인드맵"
         return root
@@ -220,7 +236,7 @@ def normalize(kind: str, d: dict, n: int) -> dict:
                 "stats": [{"value": _s(x.get("value"), 24), "label": _s(x.get("label"), 40), "sources": _srcs(x.get("sources"), n)}
                           for x in _list(d.get("stats"))[:4] if isinstance(x, dict) and x.get("value")],
                 "chart": chart,
-                "sections": [{"heading": _s(x.get("heading"), 40), "points": [_s(p, 160) for p in _list(x.get("points"))[:5]],
+                "sections": [{"heading": _s(x.get("heading"), 40), "points": [q for q in (_s(p, 160) for p in _list(x.get("points"))[:5]) if q],
                               "sources": _srcs(x.get("sources"), n)} for x in _list(d.get("sections"))[:6] if isinstance(x, dict)],
                 "conclusion": _s(d.get("conclusion"), 300)}
     if kind == "report":
