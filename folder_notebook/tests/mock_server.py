@@ -43,9 +43,19 @@ STUDIO_JSON = {
                          "sources": [2]},
                "conclusion": "계획대로 진행이 필요합니다."},
     "slides": {"title": "운영 현황", "subtitle": "2026년 하반기",
-               "slides": [{"title": "개요", "bullets": ["예산 확정", "장비 도입"], "notes": "개요입니다.", "sources": [1]},
-                          {"title": "예산", "bullets": ["1억 2천만 원", "인건비 60%"], "notes": "예산 설명", "sources": [1]},
-                          {"title": "결론", "bullets": ["계획대로 진행"], "notes": "", "sources": [2]}]},
+               "slides": [{"layout": "stats", "title": "3분기 예산", "icon": "money",
+                           "stats": [{"value": "1억 2천만 원", "label": "총 예산"}, {"value": "60%", "label": "인건비 비중"}],
+                           "notes": "예산 설명", "sources": [1]},
+                          {"layout": "chart", "title": "분기 매출", "icon": "chart",
+                           "chart": {"type": "bar", "unit": "억원", "labels": ["1분기", "2분기", "3분기"], "values": [12, 15, 18]},
+                           "bullets": ["꾸준히 증가"], "notes": "", "sources": [2]},
+                          {"layout": "cards", "title": "보안 정책", "icon": "shield",
+                           "cards": [{"icon": "lock", "title": "비밀번호", "text": "90일마다 변경"},
+                                     {"icon": "warning", "title": "USB", "text": "사용 금지"}], "sources": [3]},
+                          {"layout": "timeline", "title": "일정", "icon": "calendar",
+                           "steps": [{"label": "10월", "text": "체육대회"}, {"label": "12월", "text": "계약 만료"}], "sources": [1]},
+                          {"layout": "image", "title": "차트 이미지", "image": 99, "bullets": ["번호가 틀리면 글머리표로"]},
+                          {"layout": "bullets", "title": "결론", "bullets": ["계획대로 진행"], "notes": "", "sources": [2]}]},
 }
 
 

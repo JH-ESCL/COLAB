@@ -840,7 +840,7 @@ class App:
                 path, data = studio.generate(
                     kind, self.conn, hits, topic, n_slides,
                     on_progress=lambda n: self.events.put(("status", f"{name} 만드는 중… 모델 출력 {n:,}자")),
-                    should_stop=self.stop_answer.is_set)
+                    should_stop=self.stop_answer.is_set, root=self.nb.folder)
                 break
             except llm.ContextTooLong:
                 if attempt == 3:

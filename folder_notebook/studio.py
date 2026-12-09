@@ -137,12 +137,23 @@ SCHEMAS = {
 - table은 자료에 표로 정리할 만한 수치·항목이 있을 때만, 없으면 null.""",
     "slides": """형식 ID: slides
 {"title": "<발표 제목>", "subtitle": "<부제(한 줄)>",
- "slides": [{"title": "<슬라이드 제목>", "bullets": ["<자료에 근거한 요점(40자 이내)>"], "notes": "<발표자 노트(2~3문장)>", "sources": [<번호>]}]}
-- <꺾쇠> 부분은 자리 표시입니다. 반드시 [자료]의 실제 내용으로 바꿔 쓰세요.
-- 슬라이드는 {n}장(표지 제외). 각 슬라이드의 bullets는 3~5개.
-- 슬라이드마다 서로 다른 주제를 다루고, 같은 요점을 여러 슬라이드에 반복하지 마세요.
-- 슬라이드 제목은 그 슬라이드의 실제 내용을 나타내는 구체적인 말로 쓰세요(예: "A사 유지보수 계약 현황"). "개요", "중간 내용", "본론" 같은 일반적인 말만 쓰지 마세요.
+ "slides": [<슬라이드>, ...]}
+슬라이드마다 내용에 맞는 "layout"을 골라 시각 자료로 만드세요. 공통 필드: "layout", "title", "icon", "notes"(발표자 노트 2~3문장), "sources"
+- "bullets": 일반 요점 → "bullets": ["<요점(40자 이내)>", ...] 3~5개
+- "stats": 핵심 숫자 강조 → "stats": [{"value": "<자료의 숫자 그대로>", "label": "<무엇의 값인지>"}] 2~4개
+- "chart": 비교 가능한 숫자 계열 → "chart": {"type": "bar|line|pie", "unit": "<단위>", "labels": ["<항목>"], "values": [<숫자>]}, "bullets": ["<해석 1~2개>"]
+- "cards": 항목 3~4개 나열 → "cards": [{"icon": "<아이콘>", "title": "<짧은 제목>", "text": "<설명(50자 이내)>"}]
+- "timeline": 날짜·단계 순서 → "steps": [{"label": "<날짜나 단계>", "text": "<내용(30자 이내)>"}] 3~5개
+- "compare": 두 가지 비교 → "left": {"heading": "<A>", "points": ["<요점>"]}, "right": {"heading": "<B>", "points": ["<요점>"]}
+- "image": [자료]에 '이미지' 자료가 있을 때만 → "image": <그 이미지 자료 번호>, "bullets": ["<이미지가 보여 주는 내용 1~3개>"]
+"icon"은 다음 중 하나: money, chart, calendar, people, shield, lock, server, document, target, check, warning, idea, rocket, clock, building, truck, gear, star, globe, mail
+예시(형식만 참고): {"layout": "stats", "title": "<구체적인 제목>", "icon": "money", "stats": [{"value": "<숫자와 단위>", "label": "<무엇의 값인지>"}], "notes": "<노트>", "sources": [<번호>]}
+- <꺾쇠> 부분은 자리 표시입니다. 반드시 [자료]의 실제 내용으로 쓰세요.
+- 슬라이드는 {n}장(표지 제외). 여러 layout을 골고루 섞고, 같은 layout을 3장 넘게 연달아 쓰지 마세요.
+- 숫자·날짜는 [자료]에 실제로 나온 것만 쓰세요. 숫자가 없으면 stats·chart를 쓰지 마세요.
+- 슬라이드마다 서로 다른 주제를 다루고, 제목은 실제 내용을 나타내는 구체적인 말로 쓰세요("개요", "본론" 같은 말만 쓰지 않기).
 - 마지막 슬라이드는 자료 전체에서 나온 결론·시사점으로 마무리.""",
+
 }
 
 
@@ -208,6 +219,105 @@ def _list(v) -> list:
     return v if isinstance(v, list) else []
 
 
+SLIDE_LAYOUTS = ("bullets", "stats", "chart", "cards", "timeline", "compare", "image")
+ICONS = {"money": "💰", "chart": "📊", "calendar": "📅", "people": "👥", "shield": "🛡", "lock": "🔒",
+         "server": "🖥", "document": "📄", "target": "🎯", "check": "✅", "warning": "⚠", "idea": "💡",
+         "rocket": "🚀", "clock": "⏰", "building": "🏢", "truck": "🚚", "gear": "⚙", "star": "⭐",
+         "globe": "🌐", "mail": "✉"}
+
+
+def _num(v) -> float | None:
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    m = re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _slide(x: dict, n: int) -> dict:
+    """슬라이드 하나를 정리한다. layout에 필요한 데이터가 모자라면 글머리표(bullets)로 바꾼다."""
+    lay = str(x.get("layout") or "bullets").strip().lower()
+    icon = str(x.get("icon") or "").strip().lower()
+    out = {"layout": lay if lay in SLIDE_LAYOUTS else "bullets", "title": _s(x.get("title"), 60),
+           "icon": icon if icon in ICONS else "", "notes": _s(x.get("notes"), 800),
+           "sources": _srcs(x.get("sources"), n),
+           "bullets": [b for b in (_s(b, 110) for b in _list(x.get("bullets"))[:6]) if b]}
+    extra: list[str] = []  # layout을 못 쓸 때 글머리표로 살릴 내용
+    lay = out["layout"]
+    if lay == "stats":
+        st = [{"value": _s(a.get("value"), 24), "label": _s(a.get("label"), 40)}
+              for a in _list(x.get("stats")) if isinstance(a, dict)]
+        st = [a for a in st if a["value"]][:4]
+        extra = [f"{a['label']}: {a['value']}" for a in st]
+        if len(st) >= 2 or (len(st) == 1 and out["bullets"]):
+            out["stats"] = st
+        else:
+            lay = ""
+    elif lay == "chart":
+        c = x.get("chart") if isinstance(x.get("chart"), dict) else {}
+        labels = [_s(v, 20) for v in _list(c.get("labels"))]
+        values = [_num(v) for v in _list(c.get("values"))]
+        pairs = [(lab, v) for lab, v in zip(labels, values) if lab and v is not None][:12]
+        typ = str(c.get("type") or "bar").lower()
+        unit = _s(c.get("unit"), 12)
+        extra = [f"{lab}: {v:g}{unit}" for lab, v in pairs]
+        if len(pairs) >= 2:
+            out["chart"] = {"type": typ if typ in ("bar", "line", "pie") else "bar", "unit": unit,
+                            "labels": [p[0] for p in pairs], "values": [p[1] for p in pairs]}
+        else:
+            lay = ""
+    elif lay == "cards":
+        cards = [{"icon": str(a.get("icon") or "").lower(), "title": _s(a.get("title"), 24),
+                  "text": _s(a.get("text"), 70)} for a in _list(x.get("cards")) if isinstance(a, dict)]
+        cards = [dict(a, icon=a["icon"] if a["icon"] in ICONS else "") for a in cards if a["title"]][:4]
+        extra = [f"{a['title']}: {a['text']}" if a["text"] else a["title"] for a in cards]
+        if len(cards) >= 2:
+            out["cards"] = cards
+        else:
+            lay = ""
+    elif lay == "timeline":
+        steps = [{"label": _s(a.get("label"), 16), "text": _s(a.get("text"), 40)}
+                 for a in _list(x.get("steps")) if isinstance(a, dict)]
+        steps = [a for a in steps if a["label"] or a["text"]][:6]
+        extra = [f"{a['label']} {a['text']}".strip() for a in steps]
+        if len(steps) >= 2:
+            out["steps"] = steps
+        else:
+            lay = ""
+    elif lay == "compare":
+        sides = []
+        for k in ("left", "right"):
+            v = x.get(k) if isinstance(x.get(k), dict) else {}
+            sides.append({"heading": _s(v.get("heading"), 20),
+                          "points": [p for p in (_s(p, 50) for p in _list(v.get("points"))[:4]) if p]})
+        extra = [f"{sd['heading']}: {p}" for sd in sides for p in sd["points"]]
+        if all(sd["heading"] and sd["points"] for sd in sides):
+            out["left"], out["right"] = sides
+        else:
+            lay = ""
+    elif lay == "image":
+        try:
+            k = int(x.get("image"))
+        except (TypeError, ValueError):
+            k = 0
+        if 1 <= k <= n:
+            out["image"] = k
+            if k not in out["sources"]:
+                out["sources"].append(k)
+        else:
+            lay = ""
+    if not lay:
+        out["layout"] = "bullets"
+        out["bullets"] = (out["bullets"] + extra)[:6]
+    if out["layout"] == "bullets" and not out["bullets"]:
+        out["bullets"] = [""]
+    return out
+
+
 def normalize(kind: str, d: dict, n: int) -> dict:
     """LLM이 형식을 조금 어겨도 렌더링이 깨지지 않게 정리한다."""
     if kind == "mindmap":
@@ -261,9 +371,7 @@ def normalize(kind: str, d: dict, n: int) -> dict:
                 "table": table, "conclusion": _s(d.get("conclusion"), 1500)}
     if kind == "slides":
         return {"title": _s(d.get("title"), 80) or "발표 자료", "subtitle": _s(d.get("subtitle"), 120),
-                "slides": [{"title": _s(x.get("title"), 60), "bullets": [_s(b, 120) for b in _list(x.get("bullets"))[:6]],
-                            "notes": _s(x.get("notes"), 800), "sources": _srcs(x.get("sources"), n)}
-                           for x in _list(d.get("slides"))[:20] if isinstance(x, dict)]}
+                "slides": [_slide(x, n) for x in _list(d.get("slides"))[:20] if isinstance(x, dict)]}
     raise ValueError(kind)
 
 
@@ -284,7 +392,7 @@ def _safe(name: str) -> str:
 
 
 def generate(kind: str, conn, hits: list[Hit], topic: str, n_slides: int = 7,
-             on_progress=None, should_stop=None) -> tuple[Path, dict]:
+             on_progress=None, should_stop=None, root: Path | None = None) -> tuple[Path, dict]:
     """LLM으로 구조를 받아 파일을 만들고 (경로, 정리된 데이터)를 돌려준다."""
     msgs = build_messages(kind, hits, topic, n_slides)
     count = [0]
@@ -314,7 +422,13 @@ def generate(kind: str, conn, hits: list[Hit], topic: str, n_slides: int = 7,
     labels = [answer.source_label(h) for h in hits]
     title = data.get("title", KINDS[kind][0])
     path = output_dir() / f"{KINDS[kind][0]}_{_safe(title)}_{time.strftime('%Y%m%d_%H%M%S')}{KINDS[kind][1]}"
-    RENDERERS[kind](data, labels, path)
+    if kind == "slides":
+        # 자료 중 이미지 파일은 슬라이드에 실제 그림으로 넣는다
+        images = {k: Path(root) / h.rel for k, h in enumerate(hits, 1)
+                  if root and h.status == "image" and (Path(root) / h.rel).is_file()}
+        render_slides(data, labels, path, images=images)
+    else:
+        RENDERERS[kind](data, labels, path)
     return path, data
 
 
@@ -610,89 +724,296 @@ def render_report(data: dict, labels: list[str], path: Path):
 
 
 # ------------------------------------------------------------------ 슬라이드(PPTX)
-def render_slides(data: dict, labels: list[str], path: Path):
-    from pptx import Presentation
-    from pptx.dml.color import RGBColor
-    from pptx.enum.shapes import MSO_SHAPE
-    from pptx.util import Emu, Pt
+SLIDE_COLORS = ["4F46E5", "0EA5E9", "10B981", "F59E0B", "EF4444", "8B5CF6", "EC4899", "14B8A6"]
 
-    NAVY, BLUE, GRAY, INK = RGBColor(0x1E, 0x3A, 0x8A), RGBColor(0x25, 0x63, 0xEB), RGBColor(0x6B, 0x72, 0x80), RGBColor(0x11, 0x18, 0x27)
-    FONT = "맑은 고딕"
+
+def render_slides(data: dict, labels: list[str], path: Path, images: dict[int, Path] | None = None):
+    """레이아웃별 시각 슬라이드(숫자 카드, 차트, 아이콘 카드, 타임라인, 비교, 이미지)를 만든다."""
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_LABEL_POSITION
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    from pptx.util import Emu, Inches, Pt
+
+    images = images or {}
+    C = lambda h: RGBColor.from_string(h)  # noqa: E731
+    ACC, NAVY, INK, MUTED, LINE, LIGHT, SOFT = (C("4F46E5"), C("1E1B4B"), C("1F2937"), C("6B7280"),
+                                                C("E5E7EB"), C("F6F7FE"), C("EEF0FF"))
+    WHITE = C("FFFFFF")
+    FONT, EMOJI = "맑은 고딕", "Segoe UI Emoji"
     prs = Presentation()
     prs.core_properties.author = AUTHOR
-    prs.slide_width, prs.slide_height = Emu(12192000), Emu(6858000)  # 16:9
-    W, H = prs.slide_width, prs.slide_height
+    prs.slide_width, prs.slide_height = Emu(12192000), Emu(6858000)  # 16:9 (13.333 x 7.5 in)
     blank = prs.slide_layouts[6]
+    X0, CW, Y0, CH = 0.6, 12.13, 1.8, 4.95  # 본문 영역(inch)
 
-    def box(slide, x, y, w, h, text, size, color=INK, bold=False):
-        tb = slide.shapes.add_textbox(x, y, w, h)
-        tf = tb.text_frame
+    def shape(sl, kind, x, y, w, h, fill=None, line=None, radius=None):
+        sh = sl.shapes.add_shape(kind, Inches(x), Inches(y), Inches(w), Inches(h))
+        if fill is None:
+            sh.fill.background()
+        else:
+            sh.fill.solid()
+            sh.fill.fore_color.rgb = fill
+        if line is None:
+            sh.line.fill.background()
+        else:
+            sh.line.color.rgb = line
+            sh.line.width = Pt(1)
+        if radius is not None and kind == MSO_SHAPE.ROUNDED_RECTANGLE:
+            sh.adjustments[0] = radius
+        sh.shadow.inherit = False
+        return sh
+
+    def text(sl, x, y, w, h, txt, size, color=INK, bold=False, align=PP_ALIGN.LEFT,
+             anchor=MSO_ANCHOR.TOP, font=FONT, shp=None):
+        box = shp or sl.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        tf = box.text_frame
         tf.word_wrap = True
-        p = tf.paragraphs[0]
-        r = p.add_run()
-        r.text = text
-        r.font.size, r.font.bold, r.font.name = Pt(size), bold, FONT
-        r.font.color.rgb = color
-        return tf
+        tf.vertical_anchor = anchor
+        tf.margin_left = tf.margin_right = Inches(0.04)
+        tf.margin_top = tf.margin_bottom = Inches(0.02)
+        lines = txt if isinstance(txt, list) else [txt]
+        for k, line in enumerate(lines):
+            p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+            p.alignment = align
+            r = p.add_run()
+            r.text = line
+            r.font.size, r.font.bold, r.font.name = Pt(size), bold, font
+            r.font.color.rgb = color
+        return box
 
-    def rect(slide, x, y, w, h, color):
-        s = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, h)
-        s.fill.solid()
-        s.fill.fore_color.rgb = color
-        s.line.fill.background()
-        return s
+    def icon(sl, x, y, d, name, fill=SOFT):
+        c = shape(sl, MSO_SHAPE.OVAL, x, y, d, d, fill)
+        text(sl, 0, 0, 0, 0, ICONS.get(name, "•"), int(d * 26), ACC, align=PP_ALIGN.CENTER,
+             anchor=MSO_ANCHOR.MIDDLE, font=EMOJI, shp=c)
+        return c
 
-    # 표지
-    s = prs.slides.add_slide(blank)
-    rect(s, 0, 0, W, H, NAVY)
-    rect(s, Emu(700000), Emu(3500000), Emu(1400000), Emu(60000), RGBColor(0x7D, 0xD3, 0xFC))
-    box(s, Emu(700000), Emu(1900000), Emu(10800000), Emu(1500000), data["title"], 40, RGBColor(0xFF, 0xFF, 0xFF), True)
+    def badge(sl, x, y, d, label, fill=ACC):
+        c = shape(sl, MSO_SHAPE.OVAL, x, y, d, d, fill)
+        text(sl, 0, 0, 0, 0, str(label), int(d * 30), WHITE, True, PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE, shp=c)
+        return c
+
+    def fit(n_chars: int, big: int, small: int, limit: int) -> int:
+        return big if n_chars <= limit else small
+
+    def header(sl, sd, i, total, page=True):
+        icon(sl, X0, 0.42, 0.78, sd.get("icon") or "document")
+        text(sl, X0 + 0.98, 0.38, CW - 1.0, 0.86, sd["title"] or f"슬라이드 {i}", fit(len(sd["title"]), 28, 23, 30),
+             NAVY, True, anchor=MSO_ANCHOR.MIDDLE)
+        shape(sl, MSO_SHAPE.RECTANGLE, X0, 1.42, CW, 0.02, LINE)
+        shape(sl, MSO_SHAPE.RECTANGLE, X0, 1.4, 1.1, 0.06, ACC)
+        src = f"출처 {_cite_txt(sd['sources'])}" if sd["sources"] else ""
+        text(sl, X0, 6.95, 9, 0.35, src, 10, MUTED)
+        if page:
+            text(sl, X0 + CW - 2, 6.95, 2, 0.35, f"{i} / {total}", 10, MUTED, align=PP_ALIGN.RIGHT)
+
+    def bullet_rows(sl, items, x, y, w, h, start=1):
+        items = [b for b in items if b] or [""]
+        n = len(items)
+        gap = 0.16
+        rh = min(1.0, (h - gap * (n - 1)) / n)
+        if n <= 2 and w > 8:  # 요점이 적으면 가운데쯤에 놓는다
+            y += (h - (rh * n + gap * (n - 1))) / 3
+        size = 18 if n <= 4 and max(len(b) for b in items) <= 60 else 15
+        for k, b in enumerate(items):
+            yy = y + k * (rh + gap)
+            shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, x, yy, w, rh, LIGHT, radius=0.18)
+            shape(sl, MSO_SHAPE.RECTANGLE, x, yy + 0.12, 0.06, rh - 0.24, C(SLIDE_COLORS[(k + start - 1) % 8]))
+            badge(sl, x + 0.25, yy + (rh - 0.46) / 2, 0.46, k + start, C(SLIDE_COLORS[(k + start - 1) % 8]))
+            text(sl, x + 0.9, yy, w - 1.05, rh, b, size, INK, anchor=MSO_ANCHOR.MIDDLE)
+
+    def picture(sl, img_path, x, y, w, h):
+        shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h, LIGHT, LINE, radius=0.04)
+        try:
+            from PIL import Image
+            with Image.open(img_path) as im:
+                iw, ih = im.size
+            pad = 0.15
+            bw, bh = w - 2 * pad, h - 2 * pad
+            scale = min(bw / iw, bh / ih)
+            pw, ph = iw * scale, ih * scale
+            sl.shapes.add_picture(str(img_path), Inches(x + pad + (bw - pw) / 2), Inches(y + pad + (bh - ph) / 2),
+                                  Inches(pw), Inches(ph))
+            return True
+        except Exception:  # noqa: BLE001 — 그림을 못 넣어도 슬라이드는 만든다
+            text(sl, x, y, w, h, "이미지를 넣지 못했습니다", 14, MUTED, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
+            return False
+
+    # ---- 표지
+    sl = prs.slides.add_slide(blank)
+    shape(sl, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 7.5, NAVY)
+    shape(sl, MSO_SHAPE.OVAL, 8.6, -2.2, 6.6, 6.6, C("2E2A7A"))
+    shape(sl, MSO_SHAPE.OVAL, 10.4, 3.7, 4.6, 4.6, C("3730A3"))
+    shape(sl, MSO_SHAPE.OVAL, 9.2, 4.9, 1.1, 1.1, ACC)
+    text(sl, 10.05, 1.3, 1.6, 1.6, "✦", 66, C("FBBF24"), align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, font=EMOJI)
+    text(sl, 0.8, 1.6, 8.6, 2.5, data["title"], fit(len(data["title"]), 40, 32, 22), WHITE, True,
+         anchor=MSO_ANCHOR.BOTTOM)
+    shape(sl, MSO_SHAPE.RECTANGLE, 0.8, 4.3, 1.3, 0.08, C("FBBF24"))
     if data["subtitle"]:
-        box(s, Emu(700000), Emu(3750000), Emu(10800000), Emu(800000), data["subtitle"], 20, RGBColor(0xDB, 0xEA, 0xFE))
-    box(s, Emu(700000), Emu(5900000), Emu(10800000), Emu(400000),
-        f"{time.strftime('%Y-%m-%d')} · 폴더 노트북으로 생성", 12, RGBColor(0xBF, 0xDB, 0xFE))
+        text(sl, 0.8, 4.55, 8.6, 1.0, data["subtitle"], 20, C("C7D2FE"))
+    text(sl, 0.8, 6.55, 8.6, 0.4, f"{time.strftime('%Y-%m-%d')} · 폴더 노트북 · 제작: {AUTHOR}", 12, C("A5B4FC"))
 
-    total = len(data["slides"])
-    for i, sd in enumerate(data["slides"], 1):
-        s = prs.slides.add_slide(blank)
-        rect(s, 0, 0, Emu(180000), H, BLUE)
-        box(s, Emu(600000), Emu(420000), Emu(10900000), Emu(900000), sd["title"] or f"슬라이드 {i}", 30, NAVY, True)
-        rect(s, Emu(600000), Emu(1280000), Emu(900000), Emu(45000), BLUE)
-        tb = s.shapes.add_textbox(Emu(600000), Emu(1600000), Emu(10900000), Emu(4300000))
-        tf = tb.text_frame
-        tf.word_wrap = True
-        for j, b in enumerate(sd["bullets"] or [""]):
-            p = tf.paragraphs[0] if j == 0 else tf.add_paragraph()
-            p.space_after = Pt(12)
-            r1 = p.add_run()
-            r1.text = "■  "
-            r1.font.size, r1.font.color.rgb, r1.font.name = Pt(14), BLUE, FONT
-            r2 = p.add_run()
-            r2.text = b
-            r2.font.size, r2.font.color.rgb, r2.font.name = Pt(22 if len(sd["bullets"]) <= 4 else 19), INK, FONT
-        foot = (f"출처 {_cite_txt(sd['sources'])}  " if sd["sources"] else "") + f"{i} / {total}"
-        box(s, Emu(600000), Emu(6250000), Emu(10900000), Emu(400000), foot, 11, GRAY)
+    slides = data["slides"]
+    total = len(slides)
+    # ---- 목차 (4장 이상일 때)
+    if total >= 4:
+        sl = prs.slides.add_slide(blank)
+        header(sl, {"title": "목차", "icon": "document", "sources": []}, 0, total, page=False)
+        per_col = (total + 1) // 2
+        for k, sd in enumerate(slides):
+            col, row = divmod(k, per_col)
+            x, y = X0 + col * 6.2, Y0 + 0.1 + row * min(0.95, CH / per_col)
+            badge(sl, x, y + 0.05, 0.5, k + 1, C(SLIDE_COLORS[k % 8]))
+            text(sl, x + 0.7, y, 5.3, 0.6, sd["title"] or f"슬라이드 {k + 1}", 18, INK, anchor=MSO_ANCHOR.MIDDLE)
+
+    for i, sd in enumerate(slides, 1):
+        sl = prs.slides.add_slide(blank)
+        header(sl, sd, i, total)
+        lay = sd["layout"]
+        img = images.get(sd.get("image")) if lay == "image" else None
+        if lay == "bullets":  # 근거 중 이미지가 있으면 오른쪽에 함께 보여 준다
+            img = next((images[k] for k in sd["sources"] if k in images), None)
+        if lay == "image" and not img:
+            lay = "bullets"
+
+        if lay == "stats":
+            st = sd["stats"]
+            k = len(st)
+            gap = 0.3
+            cw = (CW - gap * (k - 1)) / k
+            ch = 2.7 if sd["bullets"] else 3.6
+            for j, a in enumerate(st):
+                x = X0 + j * (cw + gap)
+                col = C(SLIDE_COLORS[j % 8])
+                shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, x, Y0, cw, ch, WHITE, LINE, radius=0.08)
+                shape(sl, MSO_SHAPE.RECTANGLE, x + 0.25, Y0, cw - 0.5, 0.08, col)
+                text(sl, x + 0.2, Y0 + 0.35, cw - 0.4, ch * 0.5, a["value"],
+                     fit(len(a["value"]), 40 if k <= 3 else 32, 26, 7), col, True, PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE)
+                text(sl, x + 0.2, Y0 + 0.35 + ch * 0.5, cw - 0.4, ch * 0.4, a["label"], 16, MUTED,
+                     align=PP_ALIGN.CENTER)
+            if sd["bullets"]:
+                bullet_rows(sl, sd["bullets"][:2], X0, Y0 + ch + 0.35, CW, CH - ch - 0.35)
+        elif lay == "chart":
+            c = sd["chart"]
+            cd = CategoryChartData()
+            cd.categories = c["labels"]
+            cd.add_series(c["unit"] or "값", c["values"])
+            typ = {"bar": XL_CHART_TYPE.COLUMN_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
+                   "pie": XL_CHART_TYPE.DOUGHNUT}[c["type"]]
+            side = bool(sd["bullets"])
+            cw = 7.7 if side else CW
+            shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, X0, Y0, cw, CH, WHITE, LINE, radius=0.04)
+            gf = sl.shapes.add_chart(typ, Inches(X0 + 0.2), Inches(Y0 + 0.15), Inches(cw - 0.4), Inches(CH - 0.3), cd)
+            ch = gf.chart
+            ch.has_title = False
+            ch.font.name, ch.font.size, ch.font.color.rgb = FONT, Pt(13), INK
+            plot = ch.plots[0]
+            plot.has_data_labels = True
+            dl = plot.data_labels
+            dl.font.size, dl.font.bold = Pt(13), True
+            dl.show_value = True
+            dl.number_format = '#,##0.##"' + c["unit"].replace('"', "") + '"'
+            dl.number_format_is_linked = False
+            ser = plot.series[0]
+            if c["type"] == "pie":
+                ch.has_legend = True
+                ch.legend.position = XL_LEGEND_POSITION.RIGHT
+                ch.legend.include_in_layout = False
+                for j in range(len(c["values"])):
+                    pt = ser.points[j]
+                    pt.format.fill.solid()
+                    pt.format.fill.fore_color.rgb = C(SLIDE_COLORS[j % 8])
+            else:
+                ch.has_legend = False
+                if c["type"] == "bar":
+                    plot.gap_width = 70
+                    dl.position = XL_LABEL_POSITION.OUTSIDE_END
+                    for j in range(len(c["values"])):
+                        pt = ser.points[j]
+                        pt.format.fill.solid()
+                        pt.format.fill.fore_color.rgb = C(SLIDE_COLORS[j % 8])
+                else:
+                    ser.format.line.color.rgb = ACC
+                    ser.format.line.width = Pt(3)
+                    dl.position = XL_LABEL_POSITION.ABOVE
+                va = ch.value_axis
+                va.has_major_gridlines = True
+                va.major_gridlines.format.line.color.rgb = LINE
+                va.format.line.fill.background()
+                va.tick_labels.font.size = Pt(11)
+                va.tick_labels.font.color.rgb = MUTED
+                ch.category_axis.tick_labels.font.size = Pt(13)
+                ch.category_axis.format.line.color.rgb = LINE
+            if side:
+                bullet_rows(sl, sd["bullets"][:3], X0 + cw + 0.3, Y0, CW - cw - 0.3, CH)
+        elif lay == "cards":
+            cards = sd["cards"]
+            k = len(cards)
+            gap = 0.3
+            cw = (CW - gap * (k - 1)) / k
+            for j, a in enumerate(cards):
+                x = X0 + j * (cw + gap)
+                col = C(SLIDE_COLORS[j % 8])
+                shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, x, Y0, cw, CH, WHITE, LINE, radius=0.06)
+                shape(sl, MSO_SHAPE.RECTANGLE, x + 0.3, Y0, cw - 0.6, 0.08, col)
+                icon(sl, x + 0.35, Y0 + 0.4, 1.0, a["icon"] or sd.get("icon") or "star")
+                text(sl, x + 0.35, Y0 + 1.6, cw - 0.6, 0.8, a["title"], fit(len(a["title"]), 20, 17, 12), INK, True)
+                text(sl, x + 0.35, Y0 + 2.4, cw - 0.6, CH - 2.6, a["text"], 15 if k <= 3 else 14, MUTED)
+        elif lay == "timeline":
+            steps = sd["steps"]
+            k = len(steps)
+            ly = Y0 + 2.0
+            shape(sl, MSO_SHAPE.RECTANGLE, X0 + 0.4, ly - 0.03, CW - 0.8, 0.06, C("D1D5DB"))
+            span = (CW - 0.8)
+            sw = min(2.7, span / k + 0.2)
+            for j, a in enumerate(steps):
+                cx = X0 + 0.4 + (span * j / (k - 1) if k > 1 else span / 2)
+                col = C(SLIDE_COLORS[j % 8])
+                left = min(max(cx - sw / 2, X0), X0 + CW - sw)
+                if j % 2 == 0:
+                    text(sl, left, ly - 1.55, sw, 1.2, a["label"], 17, col, True, PP_ALIGN.CENTER, MSO_ANCHOR.BOTTOM)
+                    text(sl, left, ly + 0.5, sw, 1.6, a["text"], 15, INK, align=PP_ALIGN.CENTER)
+                else:
+                    text(sl, left, ly + 0.5, sw, 0.6, a["label"], 17, col, True, PP_ALIGN.CENTER)
+                    text(sl, left, ly + 1.05, sw, 1.4, a["text"], 15, INK, align=PP_ALIGN.CENTER)
+                badge(sl, cx - 0.3, ly - 0.3, 0.6, j + 1, col)
+        elif lay == "compare":
+            gap = 0.9
+            cw = (CW - gap) / 2
+            for j, side in enumerate((sd["left"], sd["right"])):
+                x = X0 + j * (cw + gap)
+                col = C(SLIDE_COLORS[j * 4 % 8])
+                shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, x, Y0, cw, CH, WHITE, LINE, radius=0.05)
+                head = shape(sl, MSO_SHAPE.ROUNDED_RECTANGLE, x, Y0, cw, 0.85, col, radius=0.3)
+                text(sl, 0, 0, 0, 0, side["heading"], 20, WHITE, True, PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE, shp=head)
+                for r, pt in enumerate(side["points"]):
+                    yy = Y0 + 1.15 + r * 0.92
+                    text(sl, x + 0.3, yy, 0.5, 0.6, "✔", 18, col, True, font=EMOJI)
+                    text(sl, x + 0.8, yy, cw - 1.05, 0.85, pt, 16, INK)
+            vs = shape(sl, MSO_SHAPE.OVAL, X0 + cw + gap / 2 - 0.38, Y0 + CH / 2 - 0.38, 0.76, 0.76, NAVY)
+            text(sl, 0, 0, 0, 0, "VS", 15, WHITE, True, PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE, shp=vs)
+        elif lay == "image" or (lay == "bullets" and img):
+            pw = 7.2 if sd["bullets"] and sd["bullets"] != [""] else CW
+            picture(sl, img, X0, Y0, pw, CH)
+            if pw < CW:
+                bullet_rows(sl, sd["bullets"][:4], X0 + pw + 0.3, Y0, CW - pw - 0.3, CH)
+        else:
+            bullet_rows(sl, sd["bullets"], X0, Y0, CW, CH)
+
         notes = sd["notes"]
         if sd["sources"]:
             notes += "\n\n출처: " + " / ".join(f"[{k}] {labels[k - 1]}" for k in sd["sources"] if k <= len(labels))
         if notes.strip():
-            s.notes_slide.notes_text_frame.text = notes.strip()
+            sl.notes_slide.notes_text_frame.text = notes.strip()
 
-    # 출처 슬라이드
+    # ---- 출처
     used = sorted(_collect_used(data))
-    s = prs.slides.add_slide(blank)
-    rect(s, 0, 0, Emu(180000), H, BLUE)
-    box(s, Emu(600000), Emu(420000), Emu(10900000), Emu(900000), "출처", 30, NAVY, True)
-    tb = s.shapes.add_textbox(Emu(600000), Emu(1500000), Emu(10900000), Emu(4800000))
-    tf = tb.text_frame
-    tf.word_wrap = True
-    for j, k in enumerate(used or range(1, len(labels) + 1)):
-        if k > len(labels):
-            continue
-        p = tf.paragraphs[0] if j == 0 else tf.add_paragraph()
-        r = p.add_run()
-        r.text = f"[{k}] {labels[k - 1]}"
-        r.font.size, r.font.name, r.font.color.rgb = Pt(14), FONT, INK
+    sl = prs.slides.add_slide(blank)
+    header(sl, {"title": "출처", "icon": "document", "sources": []}, total, total, page=False)
+    rows = [f"[{k}] {labels[k - 1]}" for k in (used or range(1, len(labels) + 1)) if k <= len(labels)]
+    text(sl, X0, Y0, CW, CH, rows or ["(출처 없음)"], 14 if len(rows) <= 12 else 11, INK)
     prs.save(str(path))
 
 

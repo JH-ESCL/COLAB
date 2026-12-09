@@ -277,8 +277,38 @@ class TestStudio(Base):
                 else:
                     from pptx import Presentation
                     prs = Presentation(str(path))
-                    self.assertEqual(len(prs.slides), 1 + 3 + 1)  # 표지 + 3장 + 출처
-                    self.assertTrue(prs.slides[1].notes_slide.notes_text_frame.text.startswith("개요입니다."))
+                    self.assertEqual(len(prs.slides), 1 + 1 + 6 + 1)  # 표지 + 목차 + 6장 + 출처
+                    self.assertTrue(prs.slides[2].notes_slide.notes_text_frame.text.startswith("예산 설명"))
+                    self.assertEqual([x["layout"] for x in data["slides"]],
+                                     ["stats", "chart", "cards", "timeline", "bullets", "bullets"])  # 이미지 번호 오류 → 글머리표
+                    self.assertTrue(any(sh.has_chart for sh in prs.slides[3].shapes))  # 실제 차트 개체
+                    texts = " ".join(sh.text_frame.text for sh in prs.slides[2].shapes if sh.has_text_frame)
+                    self.assertIn("1억 2천만 원", texts)
+
+    def test_slides_layouts_and_image(self):
+        import studio
+        from pptx import Presentation
+        from PIL import Image
+        tmp = Path(tempfile.mkdtemp())
+        img = tmp / "chart_img.png"
+        Image.new("RGB", (400, 300), "#4F46E5").save(img)
+        raw = {"title": "t", "slides": [
+            {"layout": "image", "title": "그림", "image": 2, "bullets": ["설명"]},
+            {"layout": "compare", "title": "비교", "left": {"heading": "A", "points": ["a"]},
+             "right": {"heading": "B", "points": ["b"]}},
+            {"layout": "chart", "title": "파이", "chart": {"type": "pie", "labels": ["x", "y"], "values": ["60%", 40]}},
+            {"layout": "stats", "title": "빈 숫자", "stats": [{"value": "", "label": "없음"}], "bullets": []},
+            {"layout": "mystery", "title": "모르는 형식", "bullets": ["그대로 글머리표"]},
+        ]}
+        data = studio.normalize("slides", raw, 2)
+        self.assertEqual([x["layout"] for x in data["slides"]], ["image", "compare", "chart", "bullets", "bullets"])
+        self.assertEqual(data["slides"][2]["chart"]["values"], [60.0, 40.0])
+        self.assertIn(2, data["slides"][0]["sources"])
+        out = tmp / "layouts.pptx"
+        studio.render_slides(data, ["a.txt", "chart_img.png"], out, images={2: img})
+        prs = Presentation(str(out))
+        pics = [sh for sh in prs.slides[2].shapes if sh.shape_type == 13]  # 13 = PICTURE
+        self.assertEqual(len(pics), 1)
 
     def test_broken_json_retry(self):
         import studio
