@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth():
             return
         if self.path == "/v1/models":
-            body = json.dumps({"data": [{"id": "llama3.1:8b"}, {"id": "qwen2.5:7b"}]}).encode()
+            body = json.dumps({"data": [{"id": "BGE-M3"}, {"id": "Gemma-4-31B-IT"}, {"id": "GLM-OCR"}, {"id": "Qwen36-35B-A3B"}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

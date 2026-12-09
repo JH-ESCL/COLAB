@@ -32,7 +32,7 @@ AUTO = "자동"
 OLLAMA_AUTO_CAP = 32768
 CTX_PRESETS = [AUTO, "8192", "16384", "32768", "65536", "131072", "262144"]
 CONFIG_PATH = Path(os.environ.get("FOLDER_NOTEBOOK_CONFIG", Path.home() / ".folder_notebook.json"))
-DEFAULTS = {"base_url": "http://localhost:11434/v1", "api_key": "", "save_key": False, "chat_model": "",
+DEFAULTS = {"base_url": "http://llm.add.ai", "api_key": "", "save_key": False, "chat_model": "",
             "embed_model": "", "vision_model": "", "last_folder": "", "context": AUTO}
 FILTERS = ["전체", "읽은 문서", "DRM 전체", "DRM · 메모 없음", "이미지·동영상", "메모 있음"]
 
@@ -75,11 +75,32 @@ def short_path(p, limit: int = 34) -> str:
     return s if len(s) <= limit else s[: limit // 3] + "…" + s[-(limit - limit // 3 - 1):]
 
 
+# 사내 서버 모델 기준 기본값(앞에 있을수록 우선). 이름은 대소문자·기호를 무시하고 비교한다.
+#   대화: Qwen36-35B-A3B(MoE라 빠르고 긴 문맥에 강함) → Gemma-4-31B-IT
+#   임베딩: BGE-M3(한국어·긴 입력에 강함) → Multilingual-E5-Large
+#   비전(이미지 설명): Gemma-4-31B-IT(이미지 이해 가능)
+CHAT_PREF = ("qwen36", "qwen3.6", "qwen3", "qwen", "gemma4", "gemma-4", "gemma", "llama", "mistral")
+EMBED_PREF = ("bge-m3", "bgem3", "bge", "multilingual-e5", "e5-large", "e5", "embed", "gte", "nomic")
+VISION_PREF = ("gemma4", "gemma-4", "gemma3", "gemma-3", "vl", "vision", "llava")
+NOT_CHAT = EMBED_PREF + ("ocr", "z-image", "zimage", "image-server", "diffusion", "sdxl", "flux", "whisper",
+                         "rerank")
+
+
+def _norm(name: str) -> str:
+    return "".join(ch for ch in name.lower() if ch.isalnum())
+
+
+def _has(name: str, key: str) -> bool:
+    return key in name.lower() or _norm(key) in _norm(name)
+
+
 def pick(models: list[str], keys: tuple[str, ...], exclude: tuple[str, ...] = ()) -> str:
-    for m in models:
-        low = m.lower()
-        if any(k in low for k in keys) and not any(x in low for x in exclude):
-            return m
+    """keys 순서대로 우선해서, 이름에 key가 들어간 첫 모델을 고른다(exclude가 들어간 모델은 제외)."""
+    cands = [m for m in models if not any(x in m.lower() for x in exclude)]
+    for k in keys:
+        for m in cands:
+            if _has(m, k):
+                return m
     return ""
 
 
@@ -246,16 +267,17 @@ class App:
         self.model_boxes[1].config(values=[NONE] + models)
         self.model_boxes[2].config(values=[NONE] + models)
         self.model_boxes[2].config(values=[NONE, SAME] + models)
-        emb_keys = ("embed", "bge", "e5", "gte", "nomic")
         if self.chat_var.get() not in models:
-            self.chat_var.set(pick(models, ("qwen", "gemma"), emb_keys + ("vl", "vision")) or
-                              pick(models, ("",), emb_keys + ("vl", "vision")) or (models[0] if models else ""))
+            self.chat_var.set(pick(models, CHAT_PREF, NOT_CHAT) or pick(models, ("",), NOT_CHAT)
+                              or (models[0] if models else ""))
         if self.embed_var.get() not in models:
-            self.embed_var.set(pick(models, emb_keys) or NONE)
+            self.embed_var.set(pick(models, EMBED_PREF) or NONE)
         if self.vision_var.get() not in models and self.vision_var.get() != SAME:
-            vl = pick(models, ("vl", "vision", "llava"))
-            # Gemma 3/4는 이미지를 이해하는 모델 → 대화 모델을 그대로 비전에도 사용
-            self.vision_var.set(vl or (SAME if "gemma" in self.chat_var.get().lower() else NONE))
+            vl = pick(models, VISION_PREF, ("ocr",))
+            # 대화 모델이 이미 Gemma(이미지 이해 가능)면 같은 모델을 비전에도 사용
+            if vl and vl == self.chat_var.get():
+                vl = SAME
+            self.vision_var.set(vl or NONE)
         self._detect_ctx()
         self.start_btn.config(state="normal")
         self.login_status.set(f"연결 성공 — 모델 {len(models)}개. 모델을 확인하고 [시작하기]를 누르세요.")

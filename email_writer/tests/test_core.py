@@ -43,7 +43,7 @@ class TestClient(unittest.TestCase):
         cls.srv.server_close()
 
     def test_models(self):
-        self.assertEqual(list_models(self.url, "test-key"), ["llama3.1:8b", "qwen2.5:7b"])
+        self.assertEqual(list_models(self.url, "test-key"), ["BGE-M3", "GLM-OCR", "Gemma-4-31B-IT", "Qwen36-35B-A3B"])
 
     def test_bad_key(self):
         with self.assertRaises(LLMError) as cm:
@@ -66,3 +66,12 @@ class TestClient(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDefaultModel(unittest.TestCase):
+    def test_company_models(self):
+        import app
+        models = ["BGE-M3", "Gemma-4-31B-IT", "GLM-OCR", "Multilingual-E5-Large", "Qwen36-35B-A3B", "Z-Image-Server"]
+        self.assertEqual(app.default_model(models), "Qwen36-35B-A3B")
+        self.assertEqual(app.default_model([m for m in models if "Qwen" not in m]), "Gemma-4-31B-IT")
+        self.assertEqual(app.default_model(["GLM-OCR", "bge-m3"]), "GLM-OCR")  # 대화 모델이 없으면 첫 번째

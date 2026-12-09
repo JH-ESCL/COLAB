@@ -73,9 +73,12 @@ class TestGUI(unittest.TestCase):
         a = self.app
         self.login()
         self.assertTrue(self.pump(lambda: str(a.start_btn.cget("state")) == "normal"))
-        # Gemma는 이미지도 이해 → 비전 = 대화 모델과 같음
+        # 사내 기본값: 대화 Qwen36 · 임베딩 BGE-M3 · 비전(이미지 설명) Gemma
         self.assertEqual((a.chat_var.get(), a.embed_var.get(), a.vision_var.get()),
-                         ("gemma4-31b-it", "bge-m3", appmod.SAME))
+                         ("qwen36-35b-a3b", "bge-m3", "gemma4-31b-it"))
+        self.assertTrue(self.pump(lambda: "131,072" in a.ctx_info.get()))
+        a.chat_var.set("gemma4-31b-it")
+        a._detect_ctx()
         self.assertTrue(self.pump(lambda: "확인하지 못함" in a.ctx_info.get()))
         a.chat_var.set("qwen36-35b-a3b")
         a._detect_ctx()

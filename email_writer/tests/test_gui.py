@@ -49,8 +49,8 @@ class TestGUI(unittest.TestCase):
         a.url_var.set(self.url)
         a.key_var.set("test-key")
         a.fetch_models()
-        self.assertTrue(self.pump(lambda: a.model_var.get() == "llama3.1:8b"))
-        self.assertEqual(list(a.model_box.cget("values")), ["llama3.1:8b", "qwen2.5:7b"])
+        self.assertTrue(self.pump(lambda: a.model_var.get() == "Qwen36-35B-A3B"))
+        self.assertEqual(list(a.model_box.cget("values")), ["BGE-M3", "GLM-OCR", "Gemma-4-31B-IT", "Qwen36-35B-A3B"])
 
         a.recipient_var.set("김부장님")
         a.sender_var.set("홍길동")
@@ -63,7 +63,7 @@ class TestGUI(unittest.TestCase):
         self.assertNotIn("<think>", body)
         self.assertEqual(self.errors, [])
         req = mock_server.Handler.last_request
-        self.assertEqual(req["model"], "llama3.1:8b")
+        self.assertEqual(req["model"], "Qwen36-35B-A3B")
         self.assertIn("김부장님", req["messages"][1]["content"])
 
         a.copy_all()

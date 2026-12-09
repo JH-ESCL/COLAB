@@ -173,8 +173,10 @@ def discover_servers(host: str = "localhost", api_key: str = "", timeout: float 
     host = host.strip() or "localhost"
     host = host.replace("http://", "").replace("https://", "").split("/")[0].split(":")[0]
     found = []
-    for port, name in COMMON_PORTS:
-        url = f"http://{host}:{port}/v1"
+    # 도메인 주소(예: llm.add.ai)는 보통 기본 포트(80/443) 뒤의 프록시로 서비스된다 → 먼저 확인
+    tries = [(f"http://{host}/v1", "기본 포트(http)"), (f"https://{host}/v1", "기본 포트(https)")]
+    tries += [(f"http://{host}:{port}/v1", name) for port, name in COMMON_PORTS]
+    for url, name in tries:
         try:
             models = list_models(url, api_key, timeout=timeout)
         except LLMError as e:

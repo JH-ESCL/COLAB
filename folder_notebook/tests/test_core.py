@@ -304,3 +304,23 @@ class TestStudio(Base):
             {"title": "계약서", "children": [{"title": "세부 항목(선택)"}, {"title": "<자료에서 뽑은 구체적 내용>"},
                                            {"title": "월 300만 원"}]}]}, 2)
         self.assertEqual([c["title"] for c in m["children"][0]["children"]], ["월 300만 원"])
+
+
+class TestModelDefaults(unittest.TestCase):
+    """사내 서버 모델 목록에서 기본값이 맞게 골라지는지."""
+    MODELS = ["BGE-M3", "Gemma-4-31B-IT", "GLM-OCR", "Multilingual-E5-Large", "Qwen36-35B-A3B", "Z-Image-Server"]
+
+    def test_company_models(self):
+        import app
+        for models in (self.MODELS, [m.lower() for m in self.MODELS], list(reversed(self.MODELS))):
+            low = [m.lower() for m in models]
+            self.assertEqual(app.pick(models, app.CHAT_PREF, app.NOT_CHAT).lower(), "qwen36-35b-a3b")
+            self.assertEqual(app.pick(models, app.EMBED_PREF).lower(), "bge-m3")
+            self.assertEqual(app.pick(models, app.VISION_PREF, ("ocr",)).lower(), "gemma-4-31b-it")
+            self.assertIn(app.pick(models, ("",), app.NOT_CHAT).lower(), low)
+        # Qwen이 없으면 Gemma, BGE가 없으면 E5
+        rest = [m for m in self.MODELS if m not in ("Qwen36-35B-A3B", "BGE-M3")]
+        self.assertEqual(app.pick(rest, app.CHAT_PREF, app.NOT_CHAT), "Gemma-4-31B-IT")
+        self.assertEqual(app.pick(rest, app.EMBED_PREF), "Multilingual-E5-Large")
+        # OCR·이미지 생성·임베딩 모델은 대화 모델 후보에서 빠진다
+        self.assertEqual(app.pick(["GLM-OCR", "Z-Image-Server", "BGE-M3"], ("",), app.NOT_CHAT), "")

@@ -19,9 +19,15 @@ python app.py
 ```
 (Linux에서 `No module named tkinter` 오류가 나면 `sudo apt install python3-tk`로 설치하세요.)
 
+## 기본값
+- 서버 주소: `http://llm.add.ai` (사내 서버)
+- 모델: "모델 목록 불러오기"를 누르면 **Qwen36-35B-A3B**를 기본으로 고르고, 없으면 Gemma를 고릅니다.
+  임베딩(BGE-M3, E5)·OCR(GLM-OCR)·이미지 생성(Z-Image) 모델은 이메일 작성에 쓰지 않으므로 건너뜁니다.
+
 ## 서버 주소 예시
 | 서버 | 주소 | API Key |
 |---|---|---|
+| 사내 서버 | `http://llm.add.ai` | 발급받은 키 |
 | Ollama | `http://localhost:11434/v1` | 비워도 됨 |
 | LM Studio | `http://localhost:1234/v1` | 비워도 됨 |
 | vLLM / llama.cpp | `http://localhost:8000/v1` | 서버 설정에 따름 |

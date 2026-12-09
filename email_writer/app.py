@@ -22,7 +22,7 @@ import theme  # noqa: E402
 CONFIG_PATH = Path(os.environ.get("EMAIL_WRITER_CONFIG", Path.home() / ".email_writer.json"))
 
 DEFAULTS = {
-    "base_url": "http://localhost:11434/v1",
+    "base_url": "http://llm.add.ai",
     "api_key": "",
     "model": "",
     "save_key": False,
@@ -57,6 +57,24 @@ def save_config(cfg: dict) -> None:
 
 
 AUTHOR = "SJH"  # 제작자
+
+# 사내 서버 기준 기본 모델(앞에 있을수록 우선): 빠른 Qwen36 → 문장력 좋은 Gemma.
+# 임베딩·OCR·이미지 생성 모델은 이메일 작성에 쓰지 않는다.
+CHAT_PREF = ("qwen36", "qwen3", "qwen", "gemma4", "gemma", "llama", "mistral")
+NOT_CHAT = ("bge", "e5", "embed", "gte", "nomic", "ocr", "z-image", "zimage", "image-server", "diffusion",
+            "whisper", "rerank")
+
+
+def default_model(models: list[str]) -> str:
+    def norm(x: str) -> str:
+        return "".join(c for c in x.lower() if c.isalnum())
+    cands = [m for m in models if not any(x in m.lower() for x in NOT_CHAT)] or models
+    for k in CHAT_PREF:
+        for m in cands:
+            if k in norm(m):
+                return m
+    return cands[0]
+
 
 class EmailWriterApp:
     def __init__(self, root: tk.Tk):
@@ -308,7 +326,7 @@ class EmailWriterApp:
                 elif kind == "models":
                     self.model_box.config(values=payload)
                     if payload and self.model_var.get() not in payload:
-                        self.model_var.set(payload[0])
+                        self.model_var.set(default_model(payload))
                     self.status_var.set(f"모델 {len(payload)}개를 불러왔습니다.")
                 elif kind == "error":
                     self._set_busy(False)
