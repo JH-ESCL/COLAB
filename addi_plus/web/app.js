@@ -24,7 +24,7 @@ async function api(path, opts = {}) {
   if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
   const r = await fetch("/api/" + path, init);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  if (!r.ok) { const er = new Error(data.error || `HTTP ${r.status}`); er.data = data; er.status = r.status; throw er; }
   return data;
 }
 
@@ -554,6 +554,7 @@ function openSettings(sec) {
   $("#s-ctx").value = S.config.context || 0;
   $("#s-suggest").checked = S.config.suggest !== false;
   renderSettingsStatus(); renderRoles(); renderAppList(); $("#s-probe-out").innerHTML = "";
+  if (sec === "apps") loadShare();
   showSec(sec || "conn"); openModal("settings");
   if (sec === "mcp") { loadMcp(); loadCatalog(); }
 }
@@ -615,7 +616,9 @@ function renderAppList() {
   S.tabs.forEach((t, i) => {
     box.append(h("div", { class: "app-row" },
       h("span", { class: "ai", text: t.icon }),
-      h("span", { class: "an" }, t.name, h("small", { text: t.builtin ? "기본 탭" : `HTML 앱 · ${t.added || ""}${t.bundled ? " · 기본 제공" : ""}` })),
+      h("span", { class: "an" }, t.name, h("small", { text: t.builtin ? "기본 탭" :
+        `HTML 앱${t.version ? " v" + t.version : ""}${t.author ? " · " + t.author : ""} · ${t.added || ""}${t.bundled ? " · 기본 제공" : ""}${t.share_id ? " · 공유됨" : ""}` })),
+      t.builtin ? h("span", { style: "width:34px" }) : h("button", { class: "icon-btn", text: "📤", title: "내보내기·공유", onclick: e => shareMenu(e, t) }),
       h("button", { class: "icon-btn", text: "↑", title: "위로", disabled: i === 0, onclick: () => moveTab(t.id, -1) }),
       h("button", { class: "icon-btn", text: "↓", title: "아래로", disabled: i === S.tabs.length - 1, onclick: () => moveTab(t.id, 1) }),
       t.id === "chat" ? h("span", { style: "width:58px" }) :
@@ -624,6 +627,119 @@ function renderAppList() {
   });
 }
 $("#s-addapp").onclick = () => openAddApp();
+
+/* ================================================================ 앱 배포: 내보내기·가져오기·공유 폴더 */
+function shareMenu(e, t) {
+  popMenu(e.clientX, e.clientY, [
+    ["📄 .html 파일로 내보내기", () => exportApp(t, "html")],
+    ["📦 MCP 설정까지 .zip으로 내보내기", () => exportApp(t, "zip")],
+    ["☁️ 공유 폴더에 올리기", () => openPublish(t)],
+  ]);
+}
+async function exportApp(t, format) {
+  try {
+    const r = await api(`apps/${encodeURIComponent(t.id)}/export`, { body: { format } });
+    toast(`내보냈습니다: ${r.path}` + (r.blanked.length ? `\n(보안을 위해 비운 값: ${r.blanked.join(", ")} — 받는 사람이 직접 넣어야 합니다)` : ""), 6000);
+  } catch (er) { toast(er.message, 4000); }
+}
+function missingNote(missing) {
+  if (!missing || !missing.length) return;
+  toast(`이 앱은 MCP 서버 ‘${missing.join(", ")}’을(를) 씁니다. 설정 → MCP에서 연결하세요.`, 7000);
+}
+let pubApp = null;
+async function openPublish(t) {
+  if (!S.config.share_dir) { openSettings("apps"); $("#share-dir").focus(); toast("먼저 공유 폴더를 정하세요."); return; }
+  pubApp = t;
+  $("#pub-app").innerHTML = "";
+  $("#pub-app").append(h("span", { class: "ai", text: t.icon }), h("b", { text: t.name }),
+    h("span", { class: "muted small", text: t.version ? ` 지금 v${t.version}` : " 처음 올림" }));
+  $("#pub-desc").value = t.description || ""; $("#pub-ver").value = "";
+  $("#pub-req").textContent = "";
+  try {
+    const r = await api("apps/requires", { body: { app_id: t.id } });
+    if (r.requires.length) $("#pub-req").textContent = `🔌 이 앱이 쓰는 MCP 서버: ${r.requires.join(", ")} — 받는 사람 PC에도 연결돼 있어야 합니다.`;
+  } catch { /* 무시 */ }
+  openModal("publish"); $("#pub-desc").focus();
+}
+$("#pub-go").onclick = async () => {
+  const body = { app_id: pubApp.id, description: $("#pub-desc").value.trim(), version: $("#pub-ver").value.trim() };
+  const go = async overwrite => {
+    const r = await api("share/publish", { body: { ...body, overwrite } });
+    S.tabs = r.tabs; renderAppList(); renderShare(r.apps); $("#publish").hidden = true;
+    toast(`‘${r.published.name}’ v${r.published.version}을(를) 공유 폴더에 올렸습니다.`, 4000);
+  };
+  try { await go(false); }
+  catch (er) {
+    if (er.data && er.data.confirm && confirm(er.message)) { try { await go(true); } catch (e2) { toast(e2.message, 4500); } }
+    else toast(er.message, 4500);
+  }
+};
+async function loadShare() {
+  $("#share-dir").value = S.config.share_dir || "";
+  if (!S.config.share_dir) { renderShare(null); return; }
+  $("#share-list").innerHTML = ""; $("#share-list").append(h("div", { class: "muted empty-note", text: "공유 폴더를 읽는 중…" }));
+  try { renderShare((await api("share")).apps); }
+  catch (er) { $("#share-list").innerHTML = ""; $("#share-list").append(h("div", { class: "status-box bad", text: er.message })); }
+}
+let shareItems = [];
+function renderShare(items) {
+  if (items !== undefined) shareItems = items || [];
+  const box = $("#share-list"); box.innerHTML = "";
+  $("#share-q").hidden = $("#share-refresh").hidden = !S.config.share_dir;
+  if (!S.config.share_dir) { box.append(h("div", { class: "muted empty-note", text: "공유 폴더를 정하면 팀 앱 목록이 여기 나옵니다." })); return; }
+  const q = $("#share-q").value.trim().toLowerCase();
+  const list = shareItems.filter(a => !q || `${a.name} ${a.description} ${a.author}`.toLowerCase().includes(q));
+  if (!list.length) box.append(h("div", { class: "muted empty-note", text: shareItems.length ? "검색 결과가 없습니다." : "아직 올라온 앱이 없습니다. 내 앱의 📤 → ‘공유 폴더에 올리기’로 첫 앱을 올려 보세요." }));
+  for (const a of list) {
+    const btn = a.update ? h("button", { class: "btn primary", text: `업데이트 v${a.version}`, onclick: () => installShared(a) })
+      : a.installed ? h("button", { class: "btn", text: "열기", onclick: () => { $("#settings").hidden = true; openAppTab(a.local_id); } })
+      : h("button", { class: "btn primary", text: "설치", onclick: () => installShared(a) });
+    box.append(h("div", { class: "share-row" },
+      h("span", { class: "ai", text: a.icon || "🧩" }),
+      h("div", { class: "share-txt" },
+        h("div", {}, h("b", { text: a.name }), h("span", { class: "muted small", text: ` v${a.version} · ${a.author || "?"} · ${a.updated || ""}` }),
+          a.installed && !a.update ? h("span", { class: "tag ok", text: "설치됨" }) : null,
+          a.update ? h("span", { class: "tag", text: `내 버전 v${a.installed}` }) : null),
+        a.description ? h("div", { class: "muted small", text: a.description }) : null,
+        (a.requires || []).length ? h("div", { class: "small", text: "🔌 필요한 MCP: " + a.requires.join(", ") }) : null),
+      btn,
+      a.mine ? h("button", { class: "icon-btn", text: "🗑", title: "공유 폴더에서 내리기(내가 올린 앱)", onclick: async () => {
+        if (!confirm(`‘${a.name}’을(를) 공유 폴더에서 내릴까요? 이미 설치한 사람의 앱은 남습니다.`)) return;
+        try { renderShare((await api("share/" + encodeURIComponent(a.id), { method: "DELETE" })).apps); } catch (er) { toast(er.message); }
+      } }) : null));
+  }
+}
+async function installShared(a) {
+  try {
+    const r = await api("share/install", { body: { id: a.id } });
+    S.tabs = r.tabs; renderTabs(); renderAppList(); renderShare(r.apps); checkShareUpdates.count = 0;
+    toast(`‘${r.app.name}’ v${r.app.version}을(를) ${a.update ? "업데이트" : "설치"}했습니다.`, 3500);
+    missingNote(r.missing);
+  } catch (er) { toast(er.message, 4500); }
+}
+$("#share-q").oninput = () => renderShare();
+$("#share-refresh").onclick = loadShare;
+$("#share-pick").onclick = async () => {
+  try { const r = await api("pick_folder", { body: { initial: $("#share-dir").value } }); if (r.path) $("#share-dir").value = r.path; } catch (er) { toast(er.message); }
+};
+$("#share-save").onclick = async () => {
+  try {
+    const r = await api("share/dir", { body: { dir: $("#share-dir").value.trim() } });
+    S.config.share_dir = r.dir; renderShare(r.apps);
+    toast(r.dir ? `공유 폴더를 정했습니다 — 앱 ${r.apps.length}개` : "공유 폴더를 해제했습니다.");
+  } catch (er) { toast(er.message, 4500); }
+};
+$("#app-goto-share").onclick = e => { e.preventDefault(); $("#addapp").hidden = true; openSettings("apps"); $("#share-h").scrollIntoView({ block: "start" }); };
+/* 시작할 때: 설치한 공유 앱에 새 버전이 있으면 알림 */
+async function checkShareUpdates() {
+  if (!S.config.share_dir) return;
+  try {
+    const r = await api("share");
+    const ups = r.apps.filter(a => a.update);
+    checkShareUpdates.count = ups.length;
+    if (ups.length) toast(`🔔 공유 앱 업데이트 ${ups.length}개: ${ups.map(a => a.name).join(", ")} — 설정 → 앱 관리`, 6000);
+  } catch { /* 공유 폴더가 안 보이면 조용히 넘어감 */ }
+}
 $("#btn-addapp").onclick = () => openAddApp();
 
 let newAppHTML = "";
@@ -641,7 +757,17 @@ for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, e => { e.p
 for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("drag"));
 drop.addEventListener("drop", e => { e.preventDefault(); if (e.dataTransfer.files[0]) readAppFile(e.dataTransfer.files[0]); });
 async function readAppFile(file) {
-  if (!/\.html?$/i.test(file.name)) { toast("HTML 파일(.html)을 골라 주세요."); return; }
+  if (/\.zip$/i.test(file.name)) {          // 내보낸 .zip(앱 + MCP 설정) = 플러그인으로 설치
+    try {
+      const r = await api("plugins", { body: { name: file.name, b64: await readB64(file) } });
+      S.tabs = r.tabs; renderTabs(); renderAppList(); $("#addapp").hidden = true;
+      toast(`‘${r.plugin.name}’을(를) 설치했습니다${r.plugin.mcp && r.plugin.mcp.length ? ` (MCP ${r.plugin.mcp.length}개 포함 — 토큰 등은 설정 → MCP에서 확인)` : ""}.`, 5000);
+      const app = (r.tabs || []).find(t => t.id.startsWith(`plg_${r.plugin.id}_`)) || null;
+      if (app) switchTab(app.id);
+    } catch (e) { toast(e.message, 4500); }
+    return;
+  }
+  if (!/\.html?$/i.test(file.name)) { toast("앱 파일(.html 또는 .zip)을 골라 주세요."); return; }
   if (file.size > 15 * 1024 * 1024) { toast("15MB 이하의 HTML만 추가할 수 있습니다."); return; }
   newAppHTML = await file.text();
   const title = (newAppHTML.match(/<title>([\s\S]*?)<\/title>/i) || [])[1];
@@ -655,7 +781,8 @@ $("#app-save").onclick = async () => {
   try {
     const r = await api("apps", { body: { name: $("#app-name").value.trim(), icon: $("#app-icon").value.trim(), html: newAppHTML } });
     S.tabs = r.tabs; $("#addapp").hidden = true; switchTab(r.app.id); renderAppList();
-    toast(`'${r.app.name}' 앱을 추가했습니다.`);
+    toast(`'${r.app.name}' 앱을 ${r.updated ? "새 버전으로 바꿨습니다" : "추가했습니다"}.`);
+    missingNote(r.missing);
   } catch (e) { toast(e.message, 3500); }
 };
 
@@ -752,6 +879,7 @@ async function boot() {
   try { await loadState(); } catch (e) { toast("ADDi+ 서버에 연결할 수 없습니다: " + e.message, 6000); return; }
   await loadConvs();
   newChat();
+  setTimeout(checkShareUpdates, 2500);
   // 서버 연결은 백그라운드에서 진행되므로 잠시 상태를 다시 확인한다
   let tries = 0;
   const poll = setInterval(async () => {
@@ -1060,6 +1188,7 @@ $("#plugin-file").onchange = async e => {
   } catch (er) { toast(er.message, 4000); }
 };
 for (const b of $$(".th")) if (b.dataset.sec === "mcp") b.addEventListener("click", () => { loadMcp(); loadCatalog(); });
+for (const b of $$(".th")) if (b.dataset.sec === "apps") b.addEventListener("click", loadShare);
 
 /* ================================================================ / 명령 */
 const BUILTIN_CMDS = [

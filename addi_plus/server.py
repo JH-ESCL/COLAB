@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import agent
+import appshare as AS
 import llm
 import loaders
 import mcp
@@ -1031,13 +1032,61 @@ class Handler(BaseHTTPRequestHandler):
             if len(seg) == 1 and method == "POST":
                 b = self.body()
                 html = b.get("html") or ""
-                meta = html_meta(html)
+                meta, dm = html_meta(html), AS.read_meta(html)
+                same = next((a["id"] for a in core.apps.list() if dm["id"] and a.get("share_id") == dm["id"]), None)
                 app = core.apps.add(b.get("name") or meta.get("name") or "새 앱", html,
-                                    b.get("icon") or meta.get("icon") or "🧩")
-                return self.json({"app": app, "tabs": core.apps.tabs()})
+                                    b.get("icon") or meta.get("icon") or "🧩", app_id=same)
+                req = AS.requires_of(html)
+                if dm["id"] or dm["version"] or req:     # 내보낸 앱을 가져오면 배포 정보 유지
+                    app = core.apps.update_meta(app["id"], share_id=dm["id"] or None, version=dm["version"] or None,
+                                                author=dm["author"] or None, description=dm["description"] or None,
+                                                requires=req)
+                return self.json({"app": app, "tabs": core.apps.tabs(), "missing": self._missing(req),
+                                  "updated": bool(same)})
             if len(seg) == 2 and method == "DELETE":
                 core.apps.remove(seg[1])
                 return self.json({"tabs": core.apps.tabs()})
+            if len(seg) == 3 and seg[2] == "export" and method == "POST":     # .html / .zip(MCP 설정 포함)
+                b = self.body()
+                if b.get("format") == "zip":
+                    name, data, blanked = AS.export_zip(core.apps, seg[1], core.mcp.all_servers())
+                else:
+                    (name, data), blanked = AS.export_html(core.apps, seg[1]), []
+                if b.get("b64"):
+                    return self.json({"name": name, "b64": base64.b64encode(data).decode(), "blanked": blanked})
+                return self.json({"path": str(save_download(name, data)), "blanked": blanked})
+            if len(seg) == 2 and seg[1] == "requires" and method == "POST":
+                b = self.body()             # 앱 ID면 원본 HTML(SDK 설명이 들어가기 전)을 본다
+                html = core.apps.html(b["app_id"]) if b.get("app_id") else b.get("html")
+                req = AS.requires_of(html or "")
+                return self.json({"requires": req, "missing": self._missing(req)})
+        if head == "share":           # 사내 공유 폴더 앱 모음
+            sd = core.cfg.data.get("share_dir") or ""
+            if len(seg) == 1 and method == "GET":
+                if not sd:
+                    return self.json({"dir": "", "apps": []})
+                return self.json({"dir": sd, "apps": AS.list_shared(sd, core.apps), "me": AS.user_name()})
+            if seg[1:] == ["dir"] and method == "POST":
+                d = (self.body().get("dir") or "").strip()
+                if d:
+                    AS._root(d)            # 있는 폴더인지 확인
+                core.cfg.update({"share_dir": d})
+                return self.json({"dir": d, "apps": AS.list_shared(d, core.apps) if d else [], "me": AS.user_name()})
+            if seg[1:] == ["publish"] and method == "POST":
+                b = self.body()
+                try:
+                    info = AS.publish(sd, core.apps, b.get("app_id") or "", b.get("description"), b.get("version"),
+                                      bool(b.get("overwrite")))
+                except PermissionError as e:
+                    return self.json({"error": str(e), "confirm": True}, 409)
+                return self.json({"published": info, "apps": AS.list_shared(sd, core.apps), "tabs": core.apps.tabs()})
+            if seg[1:] == ["install"] and method == "POST":
+                man = AS.install(sd, core.apps, self.body().get("id") or "")
+                return self.json({"app": man, "tabs": core.apps.tabs(), "missing": self._missing(man.get("requires") or []),
+                                  "apps": AS.list_shared(sd, core.apps)})
+            if len(seg) == 2 and method == "DELETE":
+                AS.unpublish(sd, seg[1])
+                return self.json({"apps": AS.list_shared(sd, core.apps)})
         if head == "code":
             return self._code(method, seg[1:], q)
         if head == "pick_folder" and method == "POST":
@@ -1054,6 +1103,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"tabs": core.apps.tabs()})
         return self.err("없는 API", 404)
 
+
+    def _missing(self, req: list[str]) -> list[str]:
+        """앱이 쓰는데 이 PC에 연결(설정)되지 않은 MCP 서버."""
+        have = set(self.core.mcp.all_servers())
+        return [r for r in req if r not in have]
 
     def _mcp(self, method: str, seg: list):
         core, m = self.core, self.core.mcp

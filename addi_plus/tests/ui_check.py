@@ -21,6 +21,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 
 def main():
+    import json as _json
     mock, murl = mock_server.start()
     core = server.Core()
     core.cfg.update({"base_url": murl})
@@ -116,6 +117,31 @@ def main():
         pg.click("#btn-settings")
         pg.click(".th[data-sec=apps]")
         pg.screenshot(path=str(OUT / "07_app_manager.png"))
+        # 공유 폴더: 정하기 → 📤 공유 폴더에 올리기 → 목록 → (새 버전이 올라옴) → 업데이트
+        share = tempfile.mkdtemp(prefix="share_")
+        pg.fill("#share-dir", share)
+        pg.click("#share-save")
+        pg.wait_for_selector("#share-list .empty-note:has-text('아직 올라온 앱이 없습니다')")
+        row = pg.locator(".app-row", has_text="단위 변환기")
+        row.locator("button[title='내보내기·공유']").click()
+        pg.click(".menu button:has-text('공유 폴더에 올리기')")
+        pg.wait_for_selector("#publish:not([hidden])")
+        pg.fill("#pub-desc", "길이·무게 단위를 바꿔 주는 앱")
+        time.sleep(0.3)
+        assert pg.inner_text("#pub-req") == "", pg.inner_text("#pub-req")     # MCP 안 쓰는 앱
+        pg.screenshot(path=str(OUT / "07b_publish.png"))
+        pg.click("#pub-go")
+        pg.wait_for_selector(".share-row:has-text('단위 변환기'):has-text('설치됨')")
+        d = next(Path(share).iterdir())
+        info = _json.loads((d / "app.json").read_text(encoding="utf-8"))
+        info["version"] = "1.1"
+        (d / "app.json").write_text(_json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        pg.click("#share-refresh")
+        pg.wait_for_selector(".share-row button:has-text('업데이트 v1.1')")
+        pg.screenshot(path=str(OUT / "07c_share_update.png"))
+        pg.click(".share-row button:has-text('업데이트 v1.1')")
+        pg.wait_for_selector(".share-row:has-text('단위 변환기'):has-text('설치됨')")
+        assert "v1.1" in row.inner_text(), row.inner_text()
         pg.once("dialog", lambda d: d.accept())
         pg.locator(".app-row", has_text="단위 변환기").locator("button.danger").click()
         pg.wait_for_function("!document.querySelector('.tab[data-id^=app_]')")
@@ -204,7 +230,6 @@ def main():
         pg.fill("#input", "")
 
         # MCP 서버 추가(JSON 붙여넣기) → 대화에서 도구 사용(승인)
-        import json as _json
         cfg = _json.dumps({"mcpServers": {"calc": {"command": sys.executable, "args": [str(ROOT / "tests" / "mock_mcp.py")]}}}, indent=1)
         pg.click("#btn-settings")
         pg.click(".th[data-sec=mcp]")

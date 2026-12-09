@@ -37,7 +37,7 @@ def resource_dir() -> Path:
 DEFAULTS = {
     "base_url": "http://llm.add.ai", "api_key": "", "save_key": False, "theme": "system",
     "roles": {"chat": "", "vision": "", "ocr": "", "image": "", "embed": ""}, "context": 0,
-    "tool_mode": "", "code_mode": "ask", "recent_folders": [], "suggest": True,
+    "tool_mode": "", "code_mode": "ask", "recent_folders": [], "suggest": True, "share_dir": "",
 }
 
 
@@ -58,7 +58,7 @@ class Config:
         return self.session_key
 
     def update(self, d: dict):
-        for k in ("base_url", "save_key", "theme", "context", "tool_mode", "code_mode", "recent_folders", "suggest"):
+        for k in ("base_url", "save_key", "theme", "context", "tool_mode", "code_mode", "recent_folders", "suggest", "share_dir"):
             if k in d:
                 self.data[k] = d[k]
         if "api_key" in d:
@@ -293,6 +293,16 @@ class Apps:
                     "added": time.strftime("%Y-%m-%d %H:%M"), "size": len(html_text.encode("utf-8"))}
         (d / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         return manifest
+
+    def update_meta(self, app_id: str, **kw) -> dict:
+        """manifest에 배포 정보(share_id·version·author·description·requires)를 더한다."""
+        m = self.dir / app_id / "manifest.json"
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", app_id) or not m.is_file():
+            raise ValueError("없는 앱입니다.")
+        man = json.loads(m.read_text(encoding="utf-8"))
+        man.update({k: v for k, v in kw.items() if v is not None})
+        m.write_text(json.dumps(man, ensure_ascii=False, indent=2), encoding="utf-8")
+        return man
 
     def remove(self, app_id: str):
         d = self.dir / app_id
