@@ -218,6 +218,32 @@ def main():
         time.sleep(0.3)
         pg.screenshot(path=str(OUT / "20_mcp_chat.png"))
 
+        # MATLAB·Simulink Agentic Toolkit (대역 서버): 자동 찾기 → 연결 → 스킬 + Simulink 도구
+        from test_mcp import fake_matlab_install
+        fk = fake_matlab_install(Path(tempfile.mkdtemp()))
+        os.environ["APPDATA"] = fk["appdata"]
+        pg.click("#btn-settings")
+        pg.click(".th[data-sec=mcp]")
+        pg.click("#mcp-add summary")
+        pg.click("#mcp-kind button[data-k=matlab]")
+        pg.wait_for_selector("#ml-detect.ok")
+        pg.screenshot(path=str(OUT / "22_matlab_detect.png"))
+        pg.fill("#ml-server", fk["runner"])
+        pg.click("#mcp-save")
+        pg.wait_for_selector(".mcp-row:has-text('matlab'):has-text('스킬 1개')", timeout=20000)
+        pg.screenshot(path=str(OUT / "23_matlab_connected.png"))
+        pg.keyboard.press("Escape")
+        pg.click("#btn-new")
+        pg.fill("#input", "vdp 모델 구조 알려줘")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .tcard.approve", timeout=15000)
+        pg.click(".tcard.approve .btn.primary")
+        pg.wait_for_function("[...document.querySelectorAll('.msg.ai .md')].some(e => e.textContent.includes('9 blocks'))", timeout=15000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "24_matlab_chat.png"))
+        assert "16" in pg.inner_text("#mcp-badge"), pg.inner_text("#mcp-badge")
+
         # 시크릿 대화: 목록에 남지 않음
         n_convs = pg.locator(".conv").count()
         pg.click("#btn-incog")

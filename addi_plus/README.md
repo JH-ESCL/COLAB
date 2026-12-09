@@ -43,6 +43,21 @@
   "instructions": "답변 끝에 출처를 붙인다." }
 ```
 
+### MATLAB·Simulink 연결 (Simulink Agentic Toolkit)
+1. MathWorks의 [Simulink Agentic Toolkit](https://github.com/matlab/simulink-agentic-toolkit) 설치 프로그램을 실행합니다.
+   MATLAB R2023a 이상과 Simulink가 필요합니다.
+   ```
+   .\agentic-toolkit-installer.exe install --skip-configure --matlab-root "C:\Program Files\MATLAB\R2026a"
+   ```
+2. ADDi+ 설정 → MCP·플러그인 → ＋ MCP 서버 추가 → **MATLAB·Simulink**를 누릅니다.
+   - `%APPDATA%\MathWorks\Agentic Toolkits`의 MATLAB MCP Server, Simulink 도구(`tools.json`), 스킬, 설치된 MATLAB 버전을 자동으로 찾습니다.
+3. 방식을 고르고 **추가하고 연결**을 누릅니다.
+   - **새 MATLAB을 띄워서 사용**: 버전, 시작 폴더, 창 표시 여부를 정합니다.
+   - **이미 열린 MATLAB에 붙기**: MATLAB에서 `shareMATLABSession`을 먼저 실행합니다.
+   - MATLAB 기본 도구 5개와 Simulink 도구 9개(`model_overview`, `model_read`, `model_edit`, `model_check` 등)가 연결됩니다.
+4. 툴킷의 **스킬**(Simulink 작업 요령 문서)은 AI가 필요할 때 `read_skill` 도구로 읽습니다.
+   - 내 스킬은 데이터 폴더의 `skills\<이름>\SKILL.md`에 두면 됩니다.
+
 ## 서버 자동 인식
 - 연결하면 서버 종류를 알아냅니다: Ollama, vLLM, llama.cpp, 그 밖의 OpenAI 호환 서버.
 - 역할(대화, 비전, OCR, 그림, 임베딩)마다 쓸 모델을 자동으로 정합니다.

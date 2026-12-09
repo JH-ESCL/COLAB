@@ -131,7 +131,7 @@ class Core:
                 "connected": bool(self.models), "roles": self.cfg.data["roles"], "role_labels": R.ROLE_LABEL,
                 "chat_models": [m["id"] for m in self.models if not any(x in m["id"].lower() for x in R.NOT_CHAT)],
                 "tabs": self.apps.tabs(), "commands": self.plugins.commands(),
-                "mcp_tools": len(self.mcp.tool_defs()[1]), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
+                "mcp_tools": self.mcp.mcp_tool_count(), "skills": len(self.mcp.skill_list()), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
 
     def ctx_for(self, model: str) -> int | None:
         if self.cfg.data.get("context"):
@@ -914,6 +914,19 @@ class Handler(BaseHTTPRequestHandler):
                 for n in names:
                     threading.Thread(target=m.client, args=(n,), daemon=True).start()
                 return self.json({"added": names, "servers": m.status()})
+        if seg == ["matlab"]:      # MATLAB·Simulink Agentic Toolkit 자동 찾기 / 연결
+            if method == "GET":
+                return self.json(mcp.detect_matlab())
+            if method == "POST":
+                b = self.body()
+                info = mcp.detect_matlab()
+                if b.get("server"):
+                    info["server"] = b["server"]
+                cfg = mcp.matlab_config(info, b.get("matlab_root") or "", b.get("work_folder") or "",
+                                        b.get("display") or "desktop", b.get("kits"), b.get("session") or "auto")
+                name = m.upsert("matlab", cfg)
+                threading.Thread(target=m.client, args=(name,), daemon=True).start()
+                return self.json({"added": [name], "config": cfg, "servers": m.status()})
         name = seg[0]
         if len(seg) == 1 and method == "DELETE":
             m.remove(name)

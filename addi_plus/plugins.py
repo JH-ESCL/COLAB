@@ -179,6 +179,8 @@ class Plugins:
                                   app_id=app_id)
                 except (ValueError, OSError):
                     continue
+        self.mcp.plugin_skill_dirs = [(str(d / "skills"), m.get("name", pid)) for pid, d, m in self._manifests()
+                                      if pid not in dis and (d / "skills").is_dir()]
         # 이전 설정의 켬/끔·자동 승인 유지
         for n, cfg in servers.items():
             old = self.mcp.plugin_servers.get(n)

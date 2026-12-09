@@ -23,11 +23,16 @@ import urllib.request
 from collections import deque
 from pathlib import Path
 
+import skills as SK
+
 PROTOCOL = "2025-06-18"
 CLIENT = {"name": "ADDi+", "version": "1.0"}
 IS_WIN = os.name == "nt"
 _NO_WINDOW = 0x08000000 if IS_WIN else 0
 NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+SKILL_SERVER = "__skills__"
 
 
 class McpError(Exception):
@@ -294,6 +299,7 @@ class Client:
             self.start()
             if self.status != "on":
                 raise McpError(self.error)
+        timeout = float(self.cfg.get("timeout") or timeout)
         r = self.request("tools/call", {"name": tool, "arguments": args or {}}, timeout, should_stop)
         return not r.get("isError"), content_text(r)
 
@@ -334,6 +340,8 @@ class Manager:
         self.env_path_add = env_path_add
         self.clients: dict[str, Client] = {}
         self.plugin_servers: dict[str, dict] = {}   # 이름 → 설정(+plugin)
+        self.plugin_skill_dirs: list[tuple[str, str]] = []   # (폴더, 플러그인 이름)
+        self.skills = SK.Skills(home)
         self.lock = threading.Lock()
 
     # 설정
@@ -454,8 +462,22 @@ class Manager:
                         "server": (c.info.get("name", "") + " " + c.info.get("version", "")).strip() if c else "",
                         "tools": [{"name": t["name"], "description": (t.get("description") or "")[:300]}
                                   for t in (c.tools if c else [])],
+                        "skills": len([1 for d in self._skill_dirs(cfg) for _ in SK.scan(d)]),
                         "log": "\n".join(list(c.t.stderr)[-15:]) if c and c.t else ""})
         return out
+
+    # 스킬
+    @staticmethod
+    def _skill_dirs(cfg: dict) -> list[str]:
+        v = cfg.get("skills") or []
+        return [v] if isinstance(v, str) else [str(x) for x in v]
+
+    def skill_list(self) -> list[dict]:
+        extra = []
+        for name, cfg in self.all_servers().items():
+            if cfg.get("enabled", True):
+                extra += [(d, name) for d in self._skill_dirs(cfg)]
+        return self.skills.collect(extra + self.plugin_skill_dirs)
 
     # LLM 도구
     def tool_defs(self) -> tuple[list[dict], dict]:
@@ -476,13 +498,22 @@ class Manager:
                 defs.append({"type": "function", "function": {"name": fn, "description": f"[{name}] {desc}",
                                                               "parameters": schema}})
                 table[fn] = (name, t["name"], bool(cfg.get("autoApprove")))
+        if self.skill_list():
+            defs.append(SK.READ_SKILL)
+            table["read_skill"] = (SKILL_SERVER, "read_skill", True)   # 읽기만 하므로 묻지 않음
         return defs, table
+
+    def mcp_tool_count(self) -> int:
+        return sum(1 for v in self.tool_defs()[1].values() if v[0] != SKILL_SERVER)
 
     def instructions(self) -> str:
         parts = []
         for name, c in self.clients.items():
             if c.status == "on" and c.instructions:
                 parts.append(f"[{name}] {c.instructions}")
+        sk = SK.prompt_list(self.skill_list())
+        if sk:
+            parts.append(sk)
         return "\n".join(parts)
 
     def call(self, fn: str, args: dict, should_stop=None) -> tuple[bool, str]:
@@ -490,4 +521,82 @@ class Manager:
         if fn not in table:
             raise McpError(f"없는 MCP 도구입니다: {fn}")
         server, tool, _ = table[fn]
+        if server == SKILL_SERVER:
+            return True, SK.read(self.skill_list(), str(args.get("name", "")), str(args.get("file") or ""))
         return self.client(server).call(tool, args, should_stop=should_stop)
+
+
+# ---------------------------------------------------------------- MATLAB·Simulink Agentic Toolkit 찾기
+def _ver_key(p: Path):
+    m = re.search(r"R(\d{4})([ab])", p.name)
+    return (int(m.group(1)), m.group(2)) if m else (0, "")
+
+
+def detect_matlab(appdata: str | None = None, program_dirs: list[str] | None = None) -> dict:
+    """MathWorks 설치 프로그램(agentic-toolkit-installer)이 깔아 둔 MATLAB MCP Server와
+    Simulink/MATLAB Agentic Toolkit, 설치된 MATLAB 버전을 찾는다."""
+    appdata = appdata if appdata is not None else os.environ.get("APPDATA", "")
+    if program_dirs is None:
+        program_dirs = ([os.environ.get("ProgramFiles", r"C:\Program Files")] if IS_WIN
+                        else ["/usr/local", "/opt", "/Applications"])
+    out = {"server": "", "storage": "", "tools": {}, "skills": [], "matlab_roots": [], "found": False}
+    roots = []
+    if appdata:
+        roots = sorted((Path(appdata) / "MathWorks" / "Agentic Toolkits").glob("v*"), reverse=True)
+    for st in roots:
+        exe = st / "bin" / ("matlab-mcp-server.exe" if IS_WIN else "matlab-mcp-server")
+        if exe.is_file():
+            out["server"], out["storage"] = str(exe), str(st)
+            for kit in ("simulink-agentic-toolkit", "matlab-agentic-toolkit"):
+                tj = st / "toolkits" / kit / "tools" / "tools.json"
+                if tj.is_file():
+                    out["tools"][kit] = str(tj)
+                sc = st / "toolkits" / kit / "skills-catalog"
+                if sc.is_dir():
+                    out["skills"].append(str(sc))
+            break
+    if not out["server"]:      # 설치 프로그램 없이 바이너리만 받은 경우
+        for cand in ("matlab-mcp-server", "matlab-mcp-server-windows-x64"):
+            w = shutil.which(cand)
+            if w:
+                out["server"] = w
+                break
+        else:
+            dl = Path.home() / "Downloads"
+            for cand in ("matlab-mcp-server-windows-x64.exe", "matlab-mcp-server.exe"):
+                if (dl / cand).is_file():
+                    out["server"] = str(dl / cand)
+                    break
+    seen = set()
+    for base in program_dirs:
+        for d in sorted((Path(base) / "MATLAB").glob("R20*"), key=_ver_key, reverse=True):
+            if (d / "bin").is_dir() and str(d) not in seen:
+                seen.add(str(d))
+                out["matlab_roots"].append(str(d))
+    w = shutil.which("matlab")
+    if w:
+        r = str(Path(w).resolve().parent.parent)
+        if r not in seen:
+            out["matlab_roots"].append(r)
+    out["found"] = bool(out["server"])
+    return out
+
+
+def matlab_config(info: dict, matlab_root: str = "", work_folder: str = "", display: str = "desktop",
+                  kits: list[str] | None = None, session: str = "auto") -> dict:
+    """detect_matlab 결과로 mcpServers 설정 하나를 만든다(MathWorks 수동 설정 안내와 같은 인자)."""
+    if not info.get("server"):
+        raise ValueError("MATLAB MCP Server를 찾지 못했습니다. MathWorks 설치 프로그램으로 먼저 설치하세요.")
+    kits = list(info.get("tools", {})) if kits is None else kits
+    args = [f"--extension-file={info['tools'][k]}" for k in kits if k in info.get("tools", {})]
+    if session == "existing":                      # 이미 열린 MATLAB(shareMATLABSession)에 붙기
+        args.append("--matlab-session-mode=existing")
+    else:
+        if matlab_root:
+            args.append(f"--matlab-root={matlab_root}")
+        if work_folder:
+            args.append(f"--initial-working-folder={work_folder}")
+        if display in ("desktop", "nodesktop"):
+            args.append(f"--matlab-display-mode={display}")
+    skills = [d for d in info.get("skills", []) if any(k in d for k in kits)]
+    return {"command": info["server"], "args": args, "skills": skills, "timeout": 900}

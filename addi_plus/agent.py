@@ -815,6 +815,8 @@ class Run:
 
 def mcp_label(fn: str, table: dict, args: dict) -> str:
     server, tool, _ = table[fn]
+    if fn == "read_skill":
+        return f"스킬 읽기 {args.get('name', '')}" + (f" / {args['file']}" if args.get("file") else "")
     a = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)[:60]}" for k, v in list((args or {}).items())[:4])
     return f"{server} · {tool}({a})"
 
@@ -824,7 +826,7 @@ def mcp_call(run, c: dict, args: dict, item: dict, table: dict, mgr, always: lis
     run은 stop, waiting, needs_approval(name)을 가진다."""
     import mcp as M
     name = c["name"]
-    item.update(icon="🔌", summary=mcp_label(name, table, args), mcp=True,
+    item.update(icon="📘" if name == "read_skill" else "🔌", summary=mcp_label(name, table, args), mcp=True,
                 args=json.dumps(args, ensure_ascii=False, indent=1)[:3000])
     if run.needs_approval(name):
         w = {"event": threading.Event(), "decision": "", "note": ""}

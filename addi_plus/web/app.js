@@ -422,6 +422,7 @@ async function send(opts = {}) {
   if (failed) $("#msgs").append(h("div", { class: "err", text: "⚠ " + failed }));
   scrollBottom(true);
   if (!incog) loadConvs();
+  refreshTabs().catch(() => {});   // MCP 도구 수·새 앱 반영
 }
 // 사용자가 생각 과정을 직접 열고 닫으면 자동으로 접지 않는다
 document.addEventListener("click", e => { const s = e.target.closest && e.target.closest("details.think > summary"); if (s) s.parentElement.dataset.touched = "1"; });
@@ -513,9 +514,11 @@ for (const c of CHIPS) $("#chips").append(h("button", { class: "chip", text: c, 
 
 /* ================================================================ 설정 */
 function openModal(id) { $("#" + id).hidden = false; }
-function closeModal(el) { el.closest(".modal").hidden = true; }
+function closeModal(el) { el.closest(".modal").hidden = true; refreshTabs().catch(() => {}); }
 document.addEventListener("click", e => { if (e.target.matches("[data-close]")) closeModal(e.target); if (e.target.classList.contains("modal")) e.target.hidden = true; });
-document.addEventListener("keydown", e => { if (e.key === "Escape") $$(".modal").forEach(m => m.hidden = true); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $$(".modal").some(m => !m.hidden)) { $$(".modal").forEach(m => m.hidden = true); refreshTabs().catch(() => {}); }
+});
 $("#btn-settings").onclick = () => openSettings("conn");
 for (const b of $$(".th")) b.onclick = () => showSec(b.dataset.sec);
 function showSec(sec) {
@@ -747,10 +750,47 @@ for (const b of $$("#mcp-kind button")) b.onclick = () => {
   mcpKind = b.dataset.k;
   for (const x of $$("#mcp-kind button")) x.classList.toggle("on", x === b);
   for (const d of $$("#mcp-add > div[data-k]")) d.hidden = d.dataset.k !== mcpKind;
+  if (mcpKind === "matlab") detectMatlab();
 };
+async function detectMatlab() {
+  const box = $("#ml-detect");
+  box.className = "status-box"; box.textContent = "MATLAB·Agentic Toolkit을 찾는 중…";
+  let r;
+  try { r = await api("mcp/matlab"); } catch (e) { box.textContent = e.message; return; }
+  $("#ml-server").value = r.server || "";
+  const sel = $("#ml-root"); sel.innerHTML = "";
+  sel.append(h("option", { value: "", text: "PATH의 MATLAB (자동)" }));
+  for (const m of r.matlab_roots) sel.append(h("option", { value: m, text: m }));
+  if (r.matlab_roots.length) sel.value = r.matlab_roots[0];
+  const kits = Object.keys(r.tools);
+  $("#ml-kits").innerHTML = "";
+  if (!kits.length) $("#ml-kits").textContent = "툴킷 없음 — MATLAB 기본 도구 5개만 연결됩니다.";
+  for (const k of kits) $("#ml-kits").append(h("label", { class: "check small" }, h("input", { type: "checkbox", checked: true, "data-kit": k }), " " + k));
+  box.innerHTML = "";
+  if (r.found) {
+    box.className = "status-box ok";
+    box.append(`✓ MATLAB MCP Server를 찾았습니다. 툴킷 ${kits.length}개, 스킬 폴더 ${r.skills.length}개, MATLAB ${r.matlab_roots.length}개`);
+  } else {
+    box.className = "status-box bad";
+    box.append("MATLAB MCP Server를 찾지 못했습니다. MathWorks ",
+      h("a", { href: "https://github.com/matlab/simulink-agentic-toolkit", target: "_blank", text: "Simulink Agentic Toolkit" }),
+      " 안내대로 설치 프로그램(agentic-toolkit-installer.exe)을 실행한 뒤 다시 열거나, 아래에 실행 파일 경로를 직접 넣으세요.");
+  }
+}
+$("#ml-session").onchange = () => { $("#ml-new").hidden = $("#ml-session").value === "existing"; };
 const lines = v => v.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
 $("#mcp-save").onclick = async () => {
   let body;
+  if (mcpKind === "matlab") {
+    try {
+      const r = await api("mcp/matlab", { body: { server: $("#ml-server").value.trim(), session: $("#ml-session").value,
+        matlab_root: $("#ml-root").value, work_folder: $("#ml-work").value.trim(), display: $("#ml-display").value,
+        kits: $$("#ml-kits input[data-kit]").filter(x => x.checked).map(x => x.dataset.kit) } });
+      toast("MATLAB 서버를 추가했습니다 — 연결 중… (MATLAB은 첫 도구 사용 때 켜집니다)", 4000);
+      $("#mcp-add").open = false; renderMcp(r);
+    } catch (e) { toast(e.message, 4500); }
+    return;
+  }
   if (mcpKind === "json") body = { json: $("#mcp-json").value.trim() };
   else if (mcpKind === "stdio") body = { name: $("#mcp-name-s").value.trim() || "server", command: $("#mcp-cmd").value.trim(),
     args: lines($("#mcp-args").value), env: Object.fromEntries(lines($("#mcp-env").value).map(l => [l.split("=")[0].trim(), l.split("=").slice(1).join("=").trim()])) };
@@ -790,7 +830,7 @@ function renderMcp(r) {
         h("span", { class: "dot " + st[1] }),
         h("b", { text: s.name }),
         s.plugin ? h("span", { class: "tag", text: "플러그인 " + s.plugin }) : null,
-        h("span", { class: "muted small", text: `${st[0]}${s.status === "on" ? ` · 도구 ${s.tools.length}개` : ""}${s.server ? " · " + s.server : ""}` }),
+        h("span", { class: "muted small", text: `${st[0]}${s.status === "on" ? ` · 도구 ${s.tools.length}개` : ""}${s.skills ? ` · 스킬 ${s.skills}개` : ""}${s.server ? " · " + s.server : ""}` }),
         h("div", { class: "spacer" }),
         h("label", { class: "check small", title: "AI가 이 서버 도구를 쓸 때 묻지 않음" },
           h("input", { type: "checkbox", checked: s.autoApprove, onchange: e => mcpToggle(s.name, { auto: e.target.checked }) }), "자동 허용"),

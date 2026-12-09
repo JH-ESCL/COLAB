@@ -208,5 +208,98 @@ class TestAppMaker(Base):
         self.assertEqual((tool["app"]["id"], tool["app"]["updated"]), (aid, True))
 
 
+def fake_matlab_install(base: Path) -> dict:
+    """MathWorks 설치 프로그램이 만드는 폴더 구조를 흉내 낸다."""
+    st = base / "appdata" / "MathWorks" / "Agentic Toolkits" / "v1"
+    (st / "bin").mkdir(parents=True)
+    exe = st / "bin" / ("matlab-mcp-server.exe" if os.name == "nt" else "matlab-mcp-server")
+    exe.write_text("dummy")
+    kit = st / "toolkits" / "simulink-agentic-toolkit"
+    (kit / "tools").mkdir(parents=True)
+    (kit / "tools" / "tools.json").write_text(json.dumps({"tools": [
+        {"name": n, "description": f"Simulink {n}", "inputSchema": {"type": "object", "properties": {"model": {"type": "string"}}}}
+        for n in ("model_overview", "model_read", "model_edit", "model_check", "model_read_diagnostics",
+                  "model_test", "model_query_params", "model_resolve_params", "model_scan")],
+        "signatures": {}}), encoding="utf-8")
+    sk = kit / "skills-catalog" / "model-based-design-core" / "model-overview-skill"
+    sk.mkdir(parents=True)
+    (sk / "SKILL.md").write_text("---\nname: model-overview-skill\ndescription: >\n  Simulink 모델 구조를 파악할 때\n"
+                                 "  쓰는 순서\n---\n# 모델 파악\n1. model_overview로 전체를 본다.\n", encoding="utf-8")
+    (sk / "reference.md").write_text("참고 문서", encoding="utf-8")
+    for v in ("R2024b", "R2025a", "R2023a"):
+        (base / "pf" / "MATLAB" / v / "bin").mkdir(parents=True)
+    # 실제로 띄울 대역 서버 실행 파일
+    if os.name == "nt":
+        runner = base / "run_matlab_mcp.cmd"
+        runner.write_text(f'@"{sys.executable}" "{ROOT / "tests" / "mock_matlab_mcp.py"}" %*\r\n')
+    else:
+        runner = base / "run_matlab_mcp.sh"
+        runner.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "tests" / "mock_matlab_mcp.py"}" "$@"\n')
+        runner.chmod(0o755)
+    return {"appdata": str(base / "appdata"), "pf": str(base / "pf"), "runner": str(runner), "storage": str(st)}
+
+
+class TestMatlab(Base):
+    def setUp(self):
+        self.call("/api/connect", {})
+
+    def test_detect_and_connect(self):
+        fk = fake_matlab_install(Path(tempfile.mkdtemp()))
+        info = mcp.detect_matlab(fk["appdata"], [fk["pf"]])
+        self.assertTrue(info["found"])
+        self.assertTrue(info["server"].endswith(("matlab-mcp-server.exe", "matlab-mcp-server")))
+        self.assertIn("simulink-agentic-toolkit", info["tools"])
+        self.assertEqual([Path(r).name for r in info["matlab_roots"]], ["R2025a", "R2024b", "R2023a"])
+        cfg = mcp.matlab_config(info, info["matlab_roots"][0], "C:/work", "nodesktop")
+        self.assertIn(f"--extension-file={info['tools']['simulink-agentic-toolkit']}", cfg["args"])
+        self.assertIn("--matlab-display-mode=nodesktop", cfg["args"])
+        ex = mcp.matlab_config(info, info["matlab_roots"][0], session="existing")
+        self.assertIn("--matlab-session-mode=existing", ex["args"])
+        self.assertFalse(any(a.startswith("--matlab-root") for a in ex["args"]))   # 문서: existing과 같이 쓰면 안 됨
+
+        # API로 연결(대역 서버를 실행 파일로 지정)
+        os.environ["APPDATA"] = fk["appdata"]
+        try:
+            r = self.call("/api/mcp/matlab", {"server": fk["runner"], "matlab_root": info["matlab_roots"][0]})
+        finally:
+            os.environ.pop("APPDATA", None)
+        self.assertEqual(r["added"], ["matlab"])
+        end = time.time() + 20
+        while time.time() < end:
+            s = next(x for x in self.call("/api/mcp")["servers"] if x["name"] == "matlab")
+            if s["status"] in ("on", "error"):
+                break
+            time.sleep(0.2)
+        self.assertEqual(s["status"], "on", s["error"])
+        names = [t["name"] for t in s["tools"]]
+        self.assertEqual(len(names), 14)                       # 기본 5 + Simulink 9
+        self.assertIn("model_overview", names)
+        self.assertEqual(s["skills"], 1)
+        st = self.call("/api/state")
+        self.assertEqual((st["mcp_tools"], st["skills"]), (14, 1))
+        self.assertIn("model-overview-skill", self.core.extra_instructions())
+        ok, out = self.core.mcp.call("mcp_matlab_detect_matlab_toolboxes", {})
+        self.assertIn("R2025a", out)                           # --matlab-root 전달 확인
+
+        # 대화: 스킬 읽기(묻지 않음) → Simulink 도구(승인) → 답
+        self.call("/api/mcp/matlab/toggle", {"auto": True})
+        ev = self.call("/api/chat", {"text": "vdp 모델 구조 알려줘"})
+        tools = [e for e in ev if e["t"] == "tool"]
+        self.assertEqual([t["name"] for t in tools], ["read_skill", "mcp_matlab_model_overview"])
+        self.assertIn("model_overview로 전체를 본다", tools[0]["output"])
+        self.assertIn("reference.md", tools[0]["output"])
+        self.assertIn("9 blocks", "".join(e.get("v", "") for e in ev if e["t"] == "text"))
+        self.call("/api/mcp/matlab", method="DELETE")
+
+    def test_skill_reader(self):
+        import skills as SK
+        fk = fake_matlab_install(Path(tempfile.mkdtemp()))
+        lst = SK.scan(Path(fk["storage"]) / "toolkits" / "simulink-agentic-toolkit" / "skills-catalog")
+        self.assertEqual(lst[0]["name"], "model-overview-skill")
+        self.assertEqual(lst[0]["description"], "Simulink 모델 구조를 파악할 때 쓰는 순서")
+        self.assertEqual(SK.read(lst, "model-overview-skill", "reference.md"), "참고 문서")
+        self.assertIn("밖의 파일", SK.read(lst, "model-overview-skill", "../../../../tools/tools.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

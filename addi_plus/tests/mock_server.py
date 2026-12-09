@@ -180,6 +180,23 @@ class H(BaseHTTPRequestHandler):
         if any(n.startswith("mcp_") for n in tool_names):      # 대화 탭 + MCP 도구
             last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user")
             results = [m for m in msgs[last_user:] if m["role"] == "tool"]
+            if "모델 구조" in str(msgs[last_user]["content"]):    # 스킬 읽기 → Simulink 도구 → 답
+                plan = [("read_skill", {"name": "model-overview-skill"}), ("mcp_matlab_model_overview", {"model": "vdp"})]
+                if len(results) < len(plan):
+                    n, a = plan[len(results)]
+                    deltas = [{"tool_calls": [{"index": 0, "id": f"s{len(results)}",
+                                               "function": {"name": n, "arguments": json.dumps(a)}}]}]
+                    fin = "tool_calls"
+                else:
+                    deltas = [{"content": "요약: " + results[-1]["content"]}]
+                    fin = "stop"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for d in deltas:
+                    self.wfile.write(f"data: {json.dumps({'choices': [{'delta': d}]}, ensure_ascii=False)}\n\n".encode())
+                self.wfile.write(f'data: {{"choices":[{{"delta":{{}},"finish_reason":"{fin}"}}]}}\n\ndata: [DONE]\n\n'.encode())
+                return
             if "더해" in str(msgs[last_user]["content"]):
                 if not results:
                     deltas = [{"content": "계산해 볼게요."},

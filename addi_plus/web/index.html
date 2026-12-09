@@ -199,7 +199,7 @@
       <details class="mcp-add" id="mcp-add">
         <summary>＋ MCP 서버 추가</summary>
         <div class="seg" id="mcp-kind">
-          <button class="on" data-k="json">JSON 붙여넣기</button><button data-k="stdio">명령 실행형</button><button data-k="http">URL형</button>
+          <button class="on" data-k="json">JSON 붙여넣기</button><button data-k="stdio">명령 실행형</button><button data-k="http">URL형</button><button data-k="matlab">MATLAB·Simulink</button>
         </div>
         <div data-k="json">
           <label>Claude Desktop 설정(<code>mcpServers</code>)을 그대로 붙여 넣으세요</label>
@@ -219,6 +219,18 @@
           <label>이름</label><input id="mcp-name-h" placeholder="예: wiki">
           <label>주소 (Streamable HTTP)</label><input id="mcp-url" placeholder="http://사내서버:8080/mcp">
           <label>헤더 <span class="muted">(이름: 값, 한 줄에 하나 — 예: Authorization: Bearer …)</span></label><textarea id="mcp-headers" rows="2" spellcheck="false"></textarea>
+        </div>
+        <div data-k="matlab" hidden>
+          <div id="ml-detect" class="status-box">찾는 중…</div>
+          <label>MATLAB MCP Server 실행 파일</label><input id="ml-server" placeholder="…\MathWorks\Agentic Toolkits\v1\bin\matlab-mcp-server.exe">
+          <label>MATLAB 사용 방식</label>
+          <select id="ml-session"><option value="auto">새 MATLAB을 띄워서 사용</option><option value="existing">이미 열린 MATLAB에 붙기 (MATLAB에서 shareMATLABSession 실행)</option></select>
+          <div id="ml-new">
+            <label>MATLAB 버전</label><select id="ml-root"></select>
+            <label>시작 폴더 <span class="muted">(Simulink 모델이 있는 폴더, 선택)</span></label><input id="ml-work" placeholder="C:\Users\나\MyProject">
+            <label>MATLAB 창</label><select id="ml-display"><option value="desktop">보이기 (desktop)</option><option value="nodesktop">숨기기 (nodesktop)</option></select>
+          </div>
+          <label>툴킷</label><div id="ml-kits" class="muted small">—</div>
         </div>
         <div class="row end"><button class="btn primary" id="mcp-save">추가하고 연결</button></div>
       </details>
