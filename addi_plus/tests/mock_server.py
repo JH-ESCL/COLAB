@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = ["BGE-M3", "Gemma-4-31B-IT", "GLM-OCR", "Multilingual-E5-Large", "Qwen36-35B-A3B", "Z-Image-Server"]
 LOG: list[dict] = []
-STATE = {"no_tools": False}   # True면 tools 인자를 400으로 거부하는 서버(vLLM 기본 설정)처럼 동작
+STATE = {"no_tools": False, "litellm": False}   # True면 tools 인자를 400으로 거부하는 서버(vLLM 기본 설정)처럼 동작
 
 
 def agent_reply(msgs: list) -> tuple[str, object]:
@@ -95,7 +95,14 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/v1/models":
             return self._json({"data": [{"id": m, "max_model_len": 32768} for m in MODELS]})
-        if self.path == "/version":
+        if self.path == "/health/liveliness" and STATE["litellm"]:
+            b = b'"I\'m alive!"'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
+        if self.path == "/version" and not STATE["litellm"]:
             return self._json({"version": "0.9.0"})
         self._json({"error": "not found"}, 404)
 
@@ -107,6 +114,13 @@ class H(BaseHTTPRequestHandler):
             inp = body["input"] if isinstance(body["input"], list) else [body["input"]]
             return self._json({"data": [{"index": i, "embedding": [0.1] * 1024} for i, _ in enumerate(inp)]})
         if self.path == "/v1/images/generations":
+            if STATE["litellm"] and "response_format" in body:
+                return self._json({"error": {"message": "litellm.UnsupportedParamsError: Setting response_format is not "
+                                             "supported by openai, z-image. To drop it from the call, set "
+                                             "`litellm.drop_params = True`.. Received Model Group=Z-Image-Server",
+                                             "type": None, "param": None, "code": "400"}}, 400)
+            if STATE["litellm"]:
+                return self._json({"data": [{"url": "data:image/png;base64," + base64.b64encode(png()).decode()}]})
             return self._json({"data": [{"b64_json": base64.b64encode(png()).decode()}]})
         if self.path != "/v1/chat/completions":
             return self._json({"error": "not found"}, 404)

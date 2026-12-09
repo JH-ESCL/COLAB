@@ -219,6 +219,24 @@ class TestServer(Base):
             self.assertTrue(names[n]["ok"], (n, names[n]))
         self.assertEqual(names["서버 종류"]["detail"], "vllm")
 
+    def test_09b_litellm_image_params(self):
+        """LiteLLM이 response_format을 거부해도(회사 서버 실제 오류) 빼고 다시 요청해 그림을 받는다."""
+        mock_server.STATE["litellm"] = True
+        try:
+            self.assertEqual(llm.server_kind(self.mock_url), "litellm")
+            img = llm.generate_image(self.mock_url, "", "Z-Image-Server", "robot", "512x512")
+            self.assertTrue(img.startswith(b"\x89PNG"))
+            sent = [x["body"] for x in mock_server.LOG if x["path"] == "/v1/images/generations"][-1]
+            self.assertNotIn("response_format", sent)
+            self.assertEqual(sent["size"], "512x512")
+            r = self.call("/api/probe?full=1")
+            names = {c["name"]: c for c in r["checks"]}
+            self.assertTrue(names["그림 그리기"]["ok"], names["그림 그리기"])
+            self.assertEqual(names["서버 종류"]["detail"], "litellm")
+        finally:
+            mock_server.STATE["litellm"] = False
+            self.call("/api/connect", {})
+
     def test_10_save_download(self):
         old = Path.home
         tmp = Path(tempfile.mkdtemp())

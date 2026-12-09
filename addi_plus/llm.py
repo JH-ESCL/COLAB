@@ -105,6 +105,12 @@ def server_kind(base_url: str, api_key: str = "") -> str:
             return "llama.cpp"
     except (LLMError, ValueError):
         pass
+    try:  # LiteLLM 프록시
+        with _req(base_url, api_key, "/health/liveliness", None, 4, root=True) as r:
+            if "alive" in r.read(200).decode("utf-8", "replace").lower():
+                return "litellm"
+    except (LLMError, ValueError):
+        pass
     return "openai"
 
 
@@ -356,8 +362,22 @@ def ocr(base_url, api_key, model, image: bytes, mime="image/png", kind: str | No
 def generate_image(base_url, api_key, model, prompt: str, size: str = "1024x1024", timeout=300) -> bytes:
     """OpenAI 호환 /v1/images/generations (Z-Image 서버 등). PNG/JPEG 바이트를 돌려준다."""
     body = {"model": model, "prompt": prompt, "size": size, "n": 1, "response_format": "b64_json"}
-    with _req(base_url, api_key, "/images/generations", body, timeout) as r:
-        data = json.loads(r.read().decode("utf-8"))
+    optional = ["response_format", "n", "size"]   # LiteLLM 등이 거부하면 하나씩 빼고 다시 시도
+    while True:
+        try:
+            with _req(base_url, api_key, "/images/generations", body, timeout) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            break
+        except LLMError as e:
+            low = str(e).lower()
+            if not any(c in low for c in ("http 400", "http 422", "unsupported", "not supported", "drop_params")):
+                raise
+            named = [k for k in optional if k in body and k in low]
+            generic = "unsupported" in low or "not supported" in low or "drop_params" in low
+            cand = named or ([k for k in optional if k in body] if generic else [])
+            if not cand:
+                raise
+            body.pop(cand[0])
     try:
         item = data["data"][0]
     except (KeyError, IndexError, TypeError) as e:
