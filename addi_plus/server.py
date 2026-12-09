@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
+import agent
 import llm
 import loaders
 import roles as R
@@ -51,12 +52,16 @@ class Core:
         self.stops: dict[str, bool] = {}
         self.lock = threading.Lock()
         self.last_ping = 0.0
+        self.runs: dict[str, agent.Run] = {}
+        self.py_env = agent.python_env(self.home)
 
     # ------------------------------------------------------------ 연결
     def connect(self, base_url: str | None = None, api_key: str | None = None) -> dict:
         upd = {}
         if base_url is not None:
             upd["base_url"] = base_url.strip()
+            if upd["base_url"] != self.cfg.data["base_url"]:
+                upd["tool_mode"] = ""
         if api_key is not None:
             upd["api_key"] = api_key
         if upd:
@@ -103,7 +108,7 @@ class Core:
         return {"config": self.cfg.public(), "models": self.models, "kind": self.kind, "error": self.conn_error,
                 "connected": bool(self.models), "roles": self.cfg.data["roles"], "role_labels": R.ROLE_LABEL,
                 "chat_models": [m["id"] for m in self.models if not any(x in m["id"].lower() for x in R.NOT_CHAT)],
-                "tabs": self.apps.tabs(), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
+                "tabs": self.apps.tabs(), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
 
     def ctx_for(self, model: str) -> int | None:
         if self.cfg.data.get("context"):
@@ -358,9 +363,17 @@ def probe(core: Core, full: bool = False) -> list[dict]:
             for ev in llm.stream(url, key, chat, [{"role": "user", "content": "지금 몇 시야? 도구를 사용해."}],
                                  tools=[tool], max_tokens=300, **core.stream_args(chat)):
                 if ev["t"] == "tool_calls":
+                    core.cfg.update({"tool_mode": "native"})
                     return "지원 (코딩 탭 도구 실행 가능)"
-            raise RuntimeError("도구 호출 응답 없음 — 코딩 탭은 텍스트 방식으로 동작")
-        check("도구 호출", tools)
+            core.cfg.update({"tool_mode": "text"})
+            raise RuntimeError("도구 호출 응답 없음 — 코딩 탭은 글 방식으로 동작")
+        def tools_safe():
+            try:
+                return tools()
+            except llm.LLMError:
+                core.cfg.update({"tool_mode": "text"})
+                raise
+        check("도구 호출", tools_safe)
     if roles.get("vision"):
         check("이미지 이해", lambda: llm.complete(url, key, roles["vision"], [{"role": "user", "content": [
             llm.image_part(_test_png(), "image/png"), {"type": "text", "text": "이 그림의 색은? 한 단어로."}]}],
@@ -632,11 +645,116 @@ class Handler(BaseHTTPRequestHandler):
             if len(seg) == 2 and method == "DELETE":
                 core.apps.remove(seg[1])
                 return self.json({"tabs": core.apps.tabs()})
+        if head == "code":
+            return self._code(method, seg[1:], q)
+        if head == "pick_folder" and method == "POST":
+            return self.json({"path": pick_folder(self.body().get("initial") or "")})
+        if head == "open_folder" and method == "POST":
+            p = Path(self.body().get("path") or "")
+            if not p.is_dir():
+                raise ValueError("폴더가 없습니다.")
+            open_in_explorer(p)
+            return self.json({"ok": True})
         if head == "tabs" and method == "POST":
             b = self.body()
             core.apps.set_tabs(b.get("order"), b.get("hidden"))
             return self.json({"tabs": core.apps.tabs()})
         return self.err("없는 API", 404)
+
+
+    def _code(self, method: str, seg: list, q: dict):
+        core = self.core
+        if seg == ["new"] and method == "POST":
+            b = self.body()
+            ws = agent.Workspace(b.get("workspace") or "")
+            cid = core.store.new_conv(ws.root.name or str(ws.root), kind="code", meta={"workspace": str(ws.root)})
+            sess = agent.Session(core.home, cid)
+            sess.workspace = str(ws.root)
+            sess.save()
+            recent = [str(ws.root)] + [r for r in core.cfg.data.get("recent_folders", []) if r != str(ws.root)]
+            core.cfg.update({"recent_folders": recent[:8]})
+            return self.json(dict(sess.public(), title=ws.root.name))
+        if seg == ["run"] and method == "POST":
+            b = self.body()
+            conv = core.store.conv(b.get("id") or "")
+            if not conv:
+                raise ValueError("없는 작업입니다.")
+            sess = agent.Session(core.home, conv["id"])
+            text = (b.get("text") or "").strip()
+            if not text:
+                raise ValueError("요청을 입력하세요.")
+            model = b.get("model") or "chat"
+            model = core.cfg.data["roles"].get(model, model) if model in ("chat", "vision") else model
+            if not model:
+                raise ValueError("사용할 모델이 없습니다. 설정에서 서버에 연결하세요.")
+            mode = b.get("mode") or core.cfg.data.get("code_mode", "ask")
+            core.cfg.update({"code_mode": mode})
+            if conv["title"] in ("새 대화", Path(sess.workspace).name) and not sess.ui:
+                core.store.update_conv(conv["id"], title=_title(text))
+            run = agent.Run(core, sess, text, mode, model)
+            core.runs[run.id] = run
+            try:
+                return self.sse(run.events())
+            finally:
+                run.stop = True
+                core.runs.pop(run.id, None)
+        if seg == ["approve"] and method == "POST":
+            b = self.body()
+            run = core.runs.get(b.get("run_id") or "")
+            if not run:
+                raise ValueError("이미 끝난 작업입니다.")
+            run.decide(b.get("call_id") or "", b.get("decision") or "no", (b.get("note") or "")[:500])
+            return self.json({"ok": True})
+        if seg == ["stop"] and method == "POST":
+            run = core.runs.get(self.body().get("run_id") or "")
+            if run:
+                run.stop = True
+            return self.json({"ok": True})
+        if seg == ["undo"] and method == "POST":
+            b = self.body()
+            sess = agent.Session(core.home, b.get("id") or "")
+            if not sess.workspace:
+                raise ValueError("없는 작업입니다.")
+            return self.json({"files": sess.undo(str(b.get("turn"))), "session": sess.public()})
+        if seg == ["always"] and method == "POST":
+            b = self.body()
+            sess = agent.Session(core.home, b.get("id") or "")
+            sess.always = [x for x in (b.get("always") or []) if x in agent.TOOL_NAMES]
+            sess.save()
+            return self.json(sess.public())
+        if len(seg) == 1 and method == "GET":
+            conv = core.store.conv(seg[0])
+            if not conv:
+                return self.err("없는 작업", 404)
+            return self.json(dict(agent.Session(core.home, seg[0]).public(), title=conv["title"]))
+        return self.err("없는 API", 404)
+
+
+def pick_folder(initial: str = "") -> str:
+    """윈도우 폴더 선택 창(tkinter). 취소하면 빈 문자열."""
+    with _dialog_lock:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            return filedialog.askdirectory(parent=root, initialdir=initial or str(Path.home()),
+                                           title="ADDi+ 작업 폴더 선택", mustexist=True) or ""
+        finally:
+            root.destroy()
+
+
+_dialog_lock = threading.Lock()
+
+
+def open_in_explorer(p: Path):
+    import os
+    import subprocess
+    if os.name == "nt":
+        os.startfile(str(p))  # noqa: S606
+    else:
+        subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def make_server(core: Core, port: int = 0) -> ThreadingHTTPServer:

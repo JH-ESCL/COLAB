@@ -78,11 +78,52 @@
 
     <!-- 코딩 탭 -->
     <section class="view" data-view="code">
-      <div class="placeholder">
-        <div class="ph-icon">🧑‍💻</div>
-        <h2>코딩</h2>
-        <p>작업 폴더를 열고 AI에게 코드 작성·수정·실행을 맡기는 탭입니다.</p>
-        <p class="muted">다음 업데이트에서 제공됩니다. 그동안 대화 탭에서 코드 질문을 할 수 있습니다.</p>
+      <aside class="side">
+        <button class="btn primary wide" id="c-new">＋ 새 작업</button>
+        <input class="search" id="c-search" placeholder="작업 검색">
+        <div id="c-list"></div>
+        <div class="side-foot" id="c-py" title="명령 실행에 쓰는 Python"></div>
+      </aside>
+      <div class="chat code">
+        <header class="chat-head">
+          <button class="ws-chip" id="c-ws" title="탐색기로 열기" hidden>📁 <span></span></button>
+          <div class="chat-title" id="c-title">코딩</div>
+          <div class="spacer"></div>
+          <select id="c-mode" title="권한">
+            <option value="ask">매번 묻기</option>
+            <option value="edits">파일 수정은 자동</option>
+            <option value="auto">모두 자동</option>
+          </select>
+          <select id="c-model" title="모델"></select>
+        </header>
+        <div id="c-scroll">
+          <div id="c-empty" class="empty">
+            <div class="hello">무엇을 만들까요?</div>
+            <div class="hint">작업 폴더를 고르면 AI가 그 폴더의 파일을 읽고, 고치고, 명령을 실행합니다.<br>
+              파일을 바꾸거나 명령을 실행하기 전에는 먼저 물어봅니다.</div>
+            <div class="row" style="justify-content:center;margin-top:20px">
+              <button class="btn primary" id="c-pick">📁 작업 폴더 고르기</button>
+            </div>
+            <div class="row" style="justify-content:center;margin-top:8px">
+              <input id="c-path" class="path-in" placeholder="또는 폴더 경로 붙여넣기 (예: C:\work\my-project)">
+              <button class="btn" id="c-path-go">열기</button>
+            </div>
+            <div id="c-recent"></div>
+          </div>
+          <div id="c-msgs"></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer" id="c-composer">
+            <textarea id="c-input" rows="1" placeholder="할 일을 적으세요  (예: 이 프로젝트 구조 설명해 줘 / 엑셀 합치는 파이썬 스크립트 만들어 줘)"></textarea>
+            <div class="composer-bar">
+              <span class="muted small" id="c-hint"></span>
+              <div class="spacer"></div>
+              <button class="send" id="c-send" title="보내기">↑</button>
+              <button class="send stop" id="c-stop" title="멈추기" hidden>■</button>
+            </div>
+          </div>
+          <div class="foot-note">AI가 만든 코드는 실행 전에 확인하세요. 변경은 작업마다 ‘되돌리기’로 취소할 수 있습니다.</div>
+        </div>
       </div>
     </section>
 
@@ -148,5 +189,6 @@
 
 <div id="toast"></div>
 <script src="/static/app.js"></script>
+<script src="/static/code.js"></script>
 </body>
 </html>

@@ -146,7 +146,7 @@ details.think .tb { padding: 0 14px 10px; color: var(--muted); font-size: 13px; 
 .composer.drag { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
 #attach-list { display: flex; flex-wrap: wrap; gap: 6px; }
 #attach-list:not(:empty) { margin-bottom: 8px; }
-#input { width: 100%; border: 0; outline: none; resize: none; background: none; max-height: 240px; padding: 2px 4px; line-height: 1.55; }
+#input, #c-input { width: 100%; border: 0; outline: none; resize: none; background: none; max-height: 240px; padding: 2px 4px; line-height: 1.55; }
 .composer-bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .send { width: 34px; height: 34px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font-size: 17px; cursor: pointer; font-weight: 700; }
 .send:disabled { background: var(--border-strong); cursor: default; }
@@ -209,3 +209,40 @@ details.think .tb { padding: 0 14px 10px; color: var(--muted); font-size: 13px; 
 ::-webkit-scrollbar-track { background: transparent; }
 
 @media (max-width: 860px) { .side { display: none; } }
+
+/* 코딩 탭 */
+#c-list { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+#c-scroll { flex: 1; overflow-y: auto; }
+#c-msgs { max-width: 860px; margin: 0 auto; padding: 18px 24px 30px; }
+#c-mode, #c-model { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 4px 8px; max-width: 220px; }
+.ws-chip { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 3px 10px; cursor: pointer; font-size: 13px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.ws-chip:hover { color: var(--text); border-color: var(--accent); }
+.path-in { width: 380px; border: 1px solid var(--border-strong); background: var(--surface); border-radius: 9px; padding: 7px 10px; outline: none; }
+.path-in:focus { border-color: var(--accent); }
+#c-recent { margin-top: 22px; display: grid; gap: 4px; justify-items: center; }
+#c-recent .rf { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 6px; }
+#c-recent .rf:hover { background: var(--accent-soft); }
+.tcard { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin: 6px 0; overflow: hidden; font-size: 13px; }
+.tcard > .th2 { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; user-select: none; }
+.tcard > .th2:hover { background: var(--subtle); }
+.tcard .ti { width: 18px; text-align: center; }
+.tcard .ts { flex: 1; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcard .st { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tcard .st.ok { color: var(--ok); } .tcard .st.bad { color: var(--danger); }
+.tcard .tb2 { border-top: 1px solid var(--border); max-height: 360px; overflow: auto; }
+.tcard pre { margin: 0; padding: 8px 12px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; background: var(--code-bg); }
+.diff { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; background: var(--code-bg); padding: 4px 0; }
+.diff div { padding: 0 12px; white-space: pre-wrap; word-break: break-all; }
+.diff .a { background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.diff .d { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.diff .h { color: var(--accent); background: var(--accent-soft); }
+.diff .f { color: var(--muted); font-weight: 600; }
+.tcard.approve { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.tcard.approve .ask { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.tcard.approve .ask b { margin-right: auto; font-size: 13px; }
+.tcard.approve .ask input { flex: 1 1 100%; border: 1px solid var(--border-strong); background: var(--bg); border-radius: 8px; padding: 5px 9px; outline: none; }
+.notice { color: var(--muted); font-size: 13px; padding: 4px 2px; }
+.turn-bar { display: flex; align-items: center; gap: 10px; border: 1px dashed var(--border-strong); border-radius: 10px; padding: 7px 12px; margin: 10px 0; font-size: 13px; color: var(--muted); }
+.turn-bar .files { flex: 1; justify-content: flex-start; margin: 0; font-family: var(--mono); font-size: 12px; }
+.turn-bar.undone { opacity: .6; }
+.code .msg.ai { margin: 10px 0; }

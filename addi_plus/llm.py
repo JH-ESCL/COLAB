@@ -178,6 +178,16 @@ def strip_think(text: str) -> str:
 
 
 # ---------------------------------------------------------------- 대화(스트리밍)
+def _args(a):
+    if isinstance(a, dict):
+        return a
+    try:
+        v = json.loads(a or "{}")
+        return v if isinstance(v, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
 def _ollama_messages(messages: list[dict]) -> list[dict]:
     out = []
     for m in messages:
@@ -188,7 +198,7 @@ def _ollama_messages(messages: list[dict]) -> list[dict]:
             item["images"] = [x["image_url"]["url"].split(",", 1)[-1] for x in c if x.get("type") == "image_url"]
         if m.get("tool_calls"):
             item["tool_calls"] = [{"function": {"name": t["function"]["name"],
-                                                "arguments": json.loads(t["function"]["arguments"] or "{}")}}
+                                                "arguments": _args(t["function"].get("arguments"))}}
                                   for t in m["tool_calls"]]
         out.append(item)
     return out

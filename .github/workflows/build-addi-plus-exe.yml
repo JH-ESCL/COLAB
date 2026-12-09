@@ -45,6 +45,11 @@ jobs:
           $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "$env:RUNNER_TEMP\hello.py", "$env:RUNNER_TEMP\out.json" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "run-python did not exit" }
           Get-Content "$env:RUNNER_TEMP\out.json"
+          # 코딩 탭이 쓰는 방식: 표준 출력을 파이프로 받아오기
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "-c", "`"print('stdout-ok', 1+1)`"" -RedirectStandardOutput "$env:RUNNER_TEMP\so.txt" -PassThru -Wait
+          $so = Get-Content "$env:RUNNER_TEMP\so.txt" -Raw
+          Write-Output "stdout: $so"
+          if ($so -notmatch "stdout-ok 2") { throw "run-python stdout not captured" }
 
       - uses: actions/upload-artifact@v4
         with:

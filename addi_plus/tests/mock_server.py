@@ -10,6 +10,36 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = ["BGE-M3", "Gemma-4-31B-IT", "GLM-OCR", "Multilingual-E5-Large", "Qwen36-35B-A3B", "Z-Image-Server"]
 LOG: list[dict] = []
+STATE = {"no_tools": False}   # True면 tools 인자를 400으로 거부하는 서버(vLLM 기본 설정)처럼 동작
+
+
+def agent_reply(msgs: list) -> tuple[str, object]:
+    """코딩 에이전트 흉내: 마지막 사용자 요청 이후 도구 결과 개수에 따라 다음 행동을 정한다."""
+    n, task = 0, ""
+    for m in reversed(msgs):
+        c = m.get("content") if isinstance(m.get("content"), str) else ""
+        if m["role"] == "tool" or (m["role"] == "user" and c.startswith("<tool_result")):
+            n += 1 if m["role"] == "tool" else c.count("<tool_result")
+        elif m["role"] == "user":
+            task = c
+            break
+    if "hello" in task:
+        plan = [("list_dir", {"path": "."}),
+                ("write_file", {"path": "hello.py", "content": 'print("안녕 ADDi+")\n'}),
+                ("run_command", {"command": "python hello.py"})]
+        done = "hello.py를 만들고 실행해서 `안녕 ADDi+`가 출력되는 것을 확인했습니다."
+    elif "고쳐" in task:
+        plan = [("read_file", {"path": "hello.py"}),
+                ("edit_file", {"path": "hello.py", "old_string": 'print("안녕 ADDi+")', "new_string": 'print("반가워요")'})]
+        done = "인사말을 고쳤습니다."
+    elif "밖" in task:
+        plan = [("read_file", {"path": "../secret.txt"})]
+        done = "작업 폴더 밖은 읽을 수 없습니다."
+    else:
+        return "text", "무엇을 할까요?"
+    if n < len(plan):
+        return "call", plan[n]
+    return "text", done
 
 
 def png(w=64, h=64, rgb=(91, 76, 240)) -> bytes:
@@ -81,6 +111,33 @@ class H(BaseHTTPRequestHandler):
         if self.path != "/v1/chat/completions":
             return self._json({"error": "not found"}, 404)
         model, msgs = body["model"], body["messages"]
+        tool_names = [t["function"]["name"] for t in body.get("tools") or []]
+        if tool_names and STATE["no_tools"]:
+            return self._json({"error": {"message": '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'}}, 400)
+        if "read_file" in tool_names or (STATE["no_tools"] and "<tool_call>" in str(msgs[0].get("content"))):
+            kind, val = agent_reply(msgs)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if kind == "text":
+                deltas = [{"content": "<think>다음 할 일 결정</think>"}] + [{"content": val[i:i + 8]} for i in range(0, len(val), 8)]
+                fin = "stop"
+            elif tool_names:
+                name, args = val
+                a = json.dumps(args, ensure_ascii=False)
+                deltas = [{"content": "확인해 보겠습니다."},
+                          {"tool_calls": [{"index": 0, "id": f"call_{len(msgs)}", "function": {"name": name, "arguments": a[:10]}}]},
+                          {"tool_calls": [{"index": 0, "function": {"arguments": a[10:]}}]}]
+                fin = "tool_calls"
+            else:
+                name, args = val
+                txt = "확인해 보겠습니다.\n<tool_call>\n" + json.dumps({"name": name, "arguments": args}, ensure_ascii=False) + "\n</tool_call>"
+                deltas = [{"content": txt[i:i + 12]} for i in range(0, len(txt), 12)]
+                fin = "stop"
+            for d in deltas:
+                self.wfile.write(f"data: {json.dumps({'choices': [{'delta': d}]}, ensure_ascii=False)}\n\n".encode())
+            self.wfile.write(f'data: {{"choices":[{{"delta":{{}},"finish_reason":"{fin}"}}]}}\n\ndata: [DONE]\n\n'.encode())
+            return
         if body.get("tools"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

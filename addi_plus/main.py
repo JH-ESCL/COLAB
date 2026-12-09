@@ -27,14 +27,67 @@ def _fix_stdio():
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
 
 
-def run_python(argv: list[str]) -> int:
-    script = argv[0]
-    sys.argv = argv
-    sys.path.insert(0, str(Path(script).resolve().parent))
+def _attach_std():
+    """--windowed exe는 sys.stdout이 None이다. 부모가 넘겨 준 파이프(명령 실행 결과)가 있으면 연결한다."""
+    if os.name != "nt":
+        return
     try:
-        runpy.run_path(script, run_name="__main__")
+        import ctypes
+        import msvcrt
+        k32 = ctypes.windll.kernel32
+        k32.GetStdHandle.restype = ctypes.c_void_p
+        for num, name, flag, mode in ((-10, "stdin", os.O_RDONLY, "r"), (-11, "stdout", os.O_WRONLY, "w"),
+                                      (-12, "stderr", os.O_WRONLY, "w")):
+            if getattr(sys, name) is not None:
+                continue
+            h = k32.GetStdHandle(num)
+            if not h or h == ctypes.c_void_p(-1).value:
+                continue
+            try:
+                fd = msvcrt.open_osfhandle(h, flag)
+                setattr(sys, name, open(fd, mode, encoding="utf-8", errors="replace", buffering=1, closefd=False))
+            except OSError:
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def run_python(argv: list[str]) -> int:
+    """python 대신: run-python 파일.py 인자… / -c 코드 / -m 모듈 / --version"""
+    _attach_std()
+    _fix_stdio()
+    if argv and argv[0] in ("--version", "-V"):
+        print("Python " + sys.version.split()[0])
+        return 0
+    try:
+        if argv and argv[0] == "-c":
+            sys.argv = ["-c"] + argv[2:]
+            sys.path.insert(0, os.getcwd())
+            exec(compile(argv[1] if len(argv) > 1 else "", "<string>", "exec"), {"__name__": "__main__"})
+        elif argv and argv[0] == "-m":
+            sys.argv = argv[1:]
+            sys.path.insert(0, os.getcwd())
+            runpy.run_module(argv[1], run_name="__main__", alter_sys=True)
+        elif argv:
+            script = argv[0]
+            sys.argv = argv
+            sys.path.insert(0, str(Path(script).resolve().parent))
+            runpy.run_path(script, run_name="__main__")
+        else:
+            print("ADDi+ 내장 Python: 대화형 실행은 지원하지 않습니다. 파일이나 -c 코드를 주세요.", file=sys.stderr)
+            return 2
     except SystemExit as e:
         return e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except BaseException:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        return 1
+    finally:
+        for f in (sys.stdout, sys.stderr):
+            try:
+                f.flush()
+            except Exception:  # noqa: BLE001
+                pass
     return 0
 
 
@@ -59,9 +112,9 @@ def smoke_test() -> int:
 
 
 def main() -> int:
-    _fix_stdio()
-    if len(sys.argv) > 2 and sys.argv[1] == "--run-python":
+    if len(sys.argv) > 1 and sys.argv[1] == "--run-python":
         return run_python(sys.argv[2:])
+    _fix_stdio()
     ap = argparse.ArgumentParser(prog="ADDi+")
     ap.add_argument("--serve-only", action="store_true")
     ap.add_argument("--browser", action="store_true")
