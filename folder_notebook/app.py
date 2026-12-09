@@ -1,0 +1,846 @@
+"""폴더 노트북: 폴더 안 문서를 근거로 답하는 로컬 LLM 문서 도우미 (NotebookLM 방식).
+
+실행: python app.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import answer  # noqa: E402
+import icons  # noqa: E402
+import llm_client as llm  # noqa: E402
+from index_store import STATUS_LABEL, Conn, Notebook, app_home  # noqa: E402
+from retriever import Retriever  # noqa: E402
+
+NONE = "(사용 안 함)"
+CONFIG_PATH = Path(os.environ.get("FOLDER_NOTEBOOK_CONFIG", Path.home() / ".folder_notebook.json"))
+DEFAULTS = {"base_url": "http://localhost:11434/v1", "api_key": "", "save_key": False, "chat_model": "",
+            "embed_model": "", "vision_model": "", "last_folder": "", "top_k": 8}
+FILTERS = ["전체", "읽은 문서", "DRM 전체", "DRM · 메모 없음", "이미지·동영상", "메모 있음"]
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_config(cfg: dict):
+    data = dict(cfg)
+    if not data.get("save_key"):
+        data["api_key"] = ""
+    try:
+        CONFIG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass
+
+
+def open_path(path: Path):
+    try:
+        if os.name == "nt":
+            os.startfile(str(path))  # noqa: S606 — 파수 뷰어/Office 등 기본 프로그램으로 연다
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError as e:
+        messagebox.showerror("파일 열기", f"파일을 열 수 없습니다: {e}")
+
+
+def pick(models: list[str], keys: tuple[str, ...], exclude: tuple[str, ...] = ()) -> str:
+    for m in models:
+        low = m.lower()
+        if any(k in low for k in keys) and not any(x in low for x in exclude):
+            return m
+    return ""
+
+
+class App:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.cfg = load_config()
+        self.events: queue.Queue = queue.Queue()
+        self.conn = Conn()
+        self.nb: Notebook | None = None
+        self.retriever: Retriever | None = None
+        self.stop_index = threading.Event()
+        self.stop_answer = threading.Event()
+        self.index_thread: threading.Thread | None = None
+        self.answer_thread: threading.Thread | None = None
+        self.history: list[tuple[str, str]] = []
+        self.answer_hits: list = []
+        self.unchecked: set[str] = set()
+        self.msg_no = 0
+
+        root.title("폴더 노트북 — 로컬 LLM 문서 도우미")
+        root.geometry("1280x800")
+        root.minsize(1000, 620)
+        self._style()
+        self.icons = icons.make_all(root)
+        self.login_frame = self._build_login()
+        self.main_frame = None
+        self.login_frame.pack(fill="both", expand=True)
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._after_id = root.after(50, self._poll)
+
+    # ================================================================ 공통
+    def _style(self):
+        style = ttk.Style(self.root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        family = "Malgun Gothic" if os.name == "nt" else "TkDefaultFont"
+        self.font = (family, 10)
+        self.font_b = (family, 10, "bold")
+        self.font_big = (family, 15, "bold")
+        style.configure(".", font=self.font)
+        style.configure("Treeview", rowheight=22)
+        style.configure("Title.TLabel", font=self.font_big)
+        style.configure("Head.TLabel", font=self.font_b)
+        style.configure("Muted.TLabel", foreground="#6b7280")
+        style.configure("Accent.TButton", font=self.font_b, padding=(14, 6))
+
+    def _bg(self, fn, *args):
+        t = threading.Thread(target=fn, args=args, daemon=True)
+        t.start()
+        return t
+
+    def _err(self, kind: str, fn):
+        def wrapped(*a):
+            try:
+                fn(*a)
+            except llm.LLMError as e:
+                self.events.put((kind + "_error", str(e)))
+            except Exception as e:  # noqa: BLE001
+                self.events.put((kind + "_error", f"{type(e).__name__}: {e}"))
+        return wrapped
+
+    # ================================================================ 로그인(연결) 화면
+    def _build_login(self):
+        f = ttk.Frame(self.root, padding=30)
+        box = ttk.Frame(f)
+        box.place(relx=0.5, rely=0.45, anchor="center")
+        ttk.Label(box, text="폴더 노트북", style="Title.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(box, text="사내 로컬 LLM 서버에 연결합니다. 문서는 PC 밖으로 나가지 않습니다.",
+                  style="Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 16))
+        pad = {"padx": 4, "pady": 5}
+
+        ttk.Label(box, text="서버 주소").grid(row=2, column=0, sticky="w", **pad)
+        self.url_var = tk.StringVar(value=self.cfg["base_url"])
+        ttk.Entry(box, textvariable=self.url_var, width=46).grid(row=2, column=1, sticky="ew", **pad)
+        ttk.Button(box, text="자동 찾기", command=self.discover).grid(row=2, column=2, sticky="ew", **pad)
+
+        ttk.Label(box, text="API Key").grid(row=3, column=0, sticky="w", **pad)
+        self.key_var = tk.StringVar(value=self.cfg["api_key"])
+        self.key_entry = ttk.Entry(box, textvariable=self.key_var, show="•", width=46)
+        self.key_entry.grid(row=3, column=1, sticky="ew", **pad)
+        self.show_key = tk.BooleanVar(value=False)
+        ttk.Checkbutton(box, text="보기", variable=self.show_key,
+                        command=lambda: self.key_entry.config(show="" if self.show_key.get() else "•")
+                        ).grid(row=3, column=2, sticky="w", **pad)
+
+        self.connect_btn = ttk.Button(box, text="연결", style="Accent.TButton", command=self.connect)
+        self.connect_btn.grid(row=4, column=1, sticky="w", **pad)
+        self.save_key_var = tk.BooleanVar(value=bool(self.cfg.get("save_key")))
+        ttk.Checkbutton(box, text="API Key 저장", variable=self.save_key_var).grid(row=4, column=1, sticky="e", **pad)
+
+        ttk.Separator(box).grid(row=5, column=0, columnspan=3, sticky="ew", pady=12)
+        self.chat_var = tk.StringVar(value=self.cfg["chat_model"])
+        self.embed_var = tk.StringVar(value=self.cfg["embed_model"] or NONE)
+        self.vision_var = tk.StringVar(value=self.cfg["vision_model"] or NONE)
+        self.model_boxes = []
+        for r, (label, var, hint) in enumerate([
+            ("대화 모델", self.chat_var, "질문에 답할 모델 (예: qwen3, qwen2.5)"),
+            ("임베딩 모델", self.embed_var, "선택: 의미 검색용 (예: bge-m3). 없으면 키워드 검색만"),
+            ("비전 모델", self.vision_var, "선택: 이미지·동영상 설명용 (예: qwen2.5-vl)"),
+        ], start=6):
+            ttk.Label(box, text=label).grid(row=r * 2, column=0, sticky="w", **pad)
+            cb = ttk.Combobox(box, textvariable=var, width=44)
+            cb.grid(row=r * 2, column=1, sticky="ew", **pad)
+            ttk.Label(box, text=hint, style="Muted.TLabel").grid(row=r * 2 + 1, column=1, sticky="w", padx=4)
+            self.model_boxes.append(cb)
+
+        ttk.Label(box, text="참조 조각 수").grid(row=18, column=0, sticky="w", **pad)
+        self.topk_var = tk.IntVar(value=int(self.cfg.get("top_k", 8)))
+        ttk.Spinbox(box, from_=3, to=20, textvariable=self.topk_var, width=6).grid(row=18, column=1, sticky="w", **pad)
+
+        self.start_btn = ttk.Button(box, text="시작하기  →", style="Accent.TButton", command=self.start, state="disabled")
+        self.start_btn.grid(row=19, column=1, sticky="e", pady=(16, 4))
+        self.login_status = tk.StringVar(value="서버 주소와 API Key를 입력하고 [연결]을 누르세요. 주소를 모르면 [자동 찾기].")
+        ttk.Label(box, textvariable=self.login_status, style="Muted.TLabel", wraplength=560).grid(
+            row=20, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.root.bind("<Return>", lambda e: self.connect() if self.login_frame.winfo_ismapped() else None)
+        return f
+
+    def discover(self):
+        host = self.url_var.get().strip() or "localhost"
+        self.login_status.set(f"{host.split('//')[-1].split(':')[0] or 'localhost'}에서 LLM 서버를 찾는 중…")
+        key = self.key_var.get()
+        self._bg(self._err("login", lambda: self.events.put(("discovered", llm.discover_servers(host, key)))))
+
+    def connect(self):
+        self.connect_btn.config(state="disabled")
+        self.login_status.set("연결 확인 중…")
+        url, key = self.url_var.get(), self.key_var.get()
+        self._bg(self._err("login", lambda: self.events.put(("connected", llm.list_models(url, key)))))
+
+    def _on_connected(self, models: list[str]):
+        self.connect_btn.config(state="normal")
+        chat_models = [m for m in models]
+        self.model_boxes[0].config(values=chat_models)
+        self.model_boxes[1].config(values=[NONE] + models)
+        self.model_boxes[2].config(values=[NONE] + models)
+        if self.chat_var.get() not in models:
+            self.chat_var.set(pick(models, ("qwen",), ("embed", "vl", "vision")) or
+                              pick(models, ("",), ("embed", "bge", "e5", "vl", "vision")) or (models[0] if models else ""))
+        if self.embed_var.get() not in models:
+            self.embed_var.set(pick(models, ("embed", "bge", "e5", "gte", "nomic")) or NONE)
+        if self.vision_var.get() not in models:
+            self.vision_var.set(pick(models, ("vl", "vision", "llava")) or NONE)
+        self.start_btn.config(state="normal")
+        self.login_status.set(f"연결 성공 — 모델 {len(models)}개. 모델을 확인하고 [시작하기]를 누르세요.")
+
+    def start(self):
+        chat = self.chat_var.get().strip()
+        if not chat or chat == NONE:
+            messagebox.showwarning("모델 필요", "대화 모델을 선택하세요.")
+            return
+        val = lambda v: "" if v.get().strip() in ("", NONE) else v.get().strip()  # noqa: E731
+        self.conn = Conn(self.url_var.get().strip(), self.key_var.get().strip(), chat, val(self.embed_var), val(self.vision_var))
+        self.cfg.update(base_url=self.conn.base_url, api_key=self.conn.api_key, save_key=self.save_key_var.get(),
+                        chat_model=chat, embed_model=self.conn.embed_model, vision_model=self.conn.vision_model,
+                        top_k=int(self.topk_var.get() or 8))
+        save_config(self.cfg)
+        self.login_frame.pack_forget()
+        if self.main_frame is None:
+            self.main_frame = self._build_main()
+        self.main_frame.pack(fill="both", expand=True)
+        self.conn_label.set(f"● {self.conn.chat_model}  ·  임베딩: {self.conn.embed_model or '없음(키워드 검색)'}"
+                            f"  ·  비전: {self.conn.vision_model or '없음'}")
+        if self.nb is None and self.cfg.get("last_folder") and Path(self.cfg["last_folder"]).is_dir():
+            self.open_folder(self.cfg["last_folder"])
+
+    def back_to_login(self):
+        if self.index_thread and self.index_thread.is_alive():
+            messagebox.showinfo("색인 중", "색인이 끝난 뒤에 연결 설정을 바꿀 수 있습니다.")
+            return
+        self.main_frame.pack_forget()
+        self.login_frame.pack(fill="both", expand=True)
+
+    # ================================================================ 메인 화면
+    def _build_main(self):
+        f = ttk.Frame(self.root, padding=(8, 6))
+        bar = ttk.Frame(f)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="폴더 열기", command=self.choose_folder).pack(side="left")
+        self.rescan_btn = ttk.Button(bar, text="다시 색인", command=self.rescan, state="disabled")
+        self.rescan_btn.pack(side="left", padx=4)
+        self.stop_btn = ttk.Button(bar, text="중지", command=self.stop_index.set, state="disabled")
+        self.stop_btn.pack(side="left")
+        self.folder_label = tk.StringVar(value="폴더를 선택하세요")
+        ttk.Label(bar, textvariable=self.folder_label, style="Head.TLabel").pack(side="left", padx=12)
+        ttk.Button(bar, text="연결 설정", command=self.back_to_login).pack(side="right")
+        self.conn_label = tk.StringVar()
+        ttk.Label(bar, textvariable=self.conn_label, style="Muted.TLabel").pack(side="right", padx=10)
+
+        prog = ttk.Frame(f)
+        prog.pack(fill="x", pady=(6, 4))
+        self.progress = ttk.Progressbar(prog, mode="determinate", length=220)
+        self.progress.pack(side="left")
+        self.status = tk.StringVar(value="")
+        ttk.Label(prog, textvariable=self.status, style="Muted.TLabel").pack(side="left", padx=8)
+
+        panes = ttk.PanedWindow(f, orient="horizontal")
+        panes.pack(fill="both", expand=True)
+        panes.add(self._build_sources(panes), weight=2)
+        panes.add(self._build_chat(panes), weight=4)
+        panes.add(self._build_viewer(panes), weight=2)
+        self.panes = panes
+        f.bind("<Map>", lambda e: self.root.after(50, self._place_sashes), add="+")
+        return f
+
+    def _place_sashes(self):
+        w = self.panes.winfo_width()
+        if w > 900 and not getattr(self, "_sash_done", False):
+            self._sash_done = True
+            self.panes.sashpos(0, int(w * 0.30))
+            self.panes.sashpos(1, int(w * 0.72))
+
+    # ---------------------------------------------------------------- 왼쪽: 소스
+    def _build_sources(self, parent):
+        f = ttk.Frame(parent, padding=(0, 0, 6, 0))
+        ttk.Label(f, text="소스", style="Head.TLabel").pack(anchor="w")
+        flt = ttk.Frame(f)
+        flt.pack(fill="x", pady=(4, 4))
+        self.filter_var = tk.StringVar(value=FILTERS[0])
+        cb = ttk.Combobox(flt, textvariable=self.filter_var, values=FILTERS, state="readonly", width=14)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: self.refresh_tree())
+        self.name_filter = tk.StringVar()
+        e = ttk.Entry(flt, textvariable=self.name_filter)
+        e.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.name_filter.trace_add("write", lambda *a: self.refresh_tree())
+
+        wrap = ttk.Frame(f)
+        wrap.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(wrap, columns=("use", "state"), selectmode="browse")
+        self.tree.heading("#0", text="파일")
+        self.tree.heading("use", text="사용")
+        self.tree.heading("state", text="상태")
+        self.tree.column("#0", width=190, minwidth=120, stretch=True)
+        self.tree.column("use", width=38, minwidth=38, anchor="center", stretch=False)
+        self.tree.column("state", width=128, minwidth=90, stretch=False)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tree.tag_configure("drm", foreground="#7c6f57")
+        self.tree.tag_configure("stale", foreground="#b45309")
+        self.tree.tag_configure("muted", foreground="#9ca3af")
+        self.tree.bind("<Double-1>", self._on_tree_double)
+        self.tree.bind("<Button-1>", self._on_tree_click, add="+")
+        self.tree.bind("<Button-3>", self._on_tree_menu)
+        self.tree.bind("<Return>", lambda e: self._open_memo_selected())
+
+        btns = ttk.Frame(f)
+        btns.pack(fill="x", pady=(4, 0))
+        ttk.Button(btns, text="모두 사용", command=lambda: self._set_all(True)).pack(side="left")
+        ttk.Button(btns, text="모두 해제", command=lambda: self._set_all(False)).pack(side="left", padx=4)
+        ttk.Button(btns, text="메모", command=self._open_memo_selected).pack(side="right")
+        self.summary = tk.StringVar(value="")
+        ttk.Label(f, textvariable=self.summary, style="Muted.TLabel", wraplength=360).pack(anchor="w", pady=(4, 0))
+        ttk.Label(f, image=self.icons["drm"], compound="left",
+                  text=" = DRM 파일. 더블클릭해서 내용 메모를 남기면 질문할 때 함께 검색됩니다.",
+                  style="Muted.TLabel", wraplength=360).pack(anchor="w")
+
+        self.menu = tk.Menu(self.root, tearoff=False)
+        self.menu.add_command(label="메모 추가/편집", command=self._open_memo_selected)
+        self.menu.add_command(label="내용 보기", command=lambda: self._show_file_in_viewer(self._selected_rel()))
+        self.menu.add_command(label="파일 열기", command=lambda: self._open_selected_file())
+        self.menu.add_command(label="사용/해제 전환", command=lambda: self._toggle(self._selected_rel()))
+        return f
+
+    def _file_state(self, r) -> tuple[str, str, tuple]:
+        st = r["status"]
+        if st == "drm":
+            if r["memo"]:
+                if Notebook.memo_is_stale(r):
+                    return "drm", "DRM · 메모 확인 필요", ("stale",)
+                return "drm", "DRM · 메모 있음", ("drm",)
+            return "drm", "DRM · 메모 없음", ("drm",)
+        icon = {"image": "image", "video": "video"}.get(st) or r["kind"]
+        if st == "ok":
+            label = f"{r['n_chunks']}조각" + (" · 메모" if r["memo"] else "")
+            return icon, label, ()
+        label = STATUS_LABEL.get(st, st)
+        if st in ("image", "video") and r["caption"]:
+            label += " · AI 설명"
+        if r["memo"]:
+            label += " · 메모"
+        return icon, label, ("muted",) if st in ("empty", "unsupported") else ()
+
+    def _match_filter(self, r) -> bool:
+        flt, name = self.filter_var.get(), self.name_filter.get().strip().lower()
+        if name and name not in r["rel"].lower():
+            return False
+        return {
+            "전체": True, "읽은 문서": r["status"] == "ok", "DRM 전체": r["status"] == "drm",
+            "DRM · 메모 없음": r["status"] == "drm" and not r["memo"],
+            "이미지·동영상": r["status"] in ("image", "video"), "메모 있음": bool(r["memo"]),
+        }.get(flt, True)
+
+    def refresh_tree(self):
+        if self.nb is None:
+            return
+        sel = self._selected_rel()
+        open_dirs = {i for i in self._all_items() if self.tree.item(i, "open")}
+        self.tree.delete(*self.tree.get_children())
+        rows = self.nb.files()
+        dirs = {}
+        for r in rows:
+            if not self._match_filter(r):
+                continue
+            parent = ""
+            parts = r["rel"].split("/")
+            for k in range(1, len(parts)):
+                key = "dir:" + "/".join(parts[:k])
+                if key not in dirs:
+                    self.tree.insert(parent, "end", iid=key, text=" " + parts[k - 1], image=self.icons["folder"],
+                                     open=(key in open_dirs) or not open_dirs, values=("", ""))
+                    dirs[key] = True
+                parent = key
+            icon, label, tags = self._file_state(r)
+            self.tree.insert(parent, "end", iid="f:" + r["rel"], text=" " + parts[-1], image=self.icons.get(icon, self.icons["other"]),
+                             values=("☐" if r["rel"] in self.unchecked else "☑", label), tags=tags)
+        if sel and self.tree.exists("f:" + sel):
+            self.tree.selection_set("f:" + sel)
+            self.tree.see("f:" + sel)
+        n = len(rows)
+        drm = [r for r in rows if r["status"] == "drm"]
+        memo = sum(1 for r in drm if r["memo"])
+        media = sum(1 for r in rows if r["status"] in ("image", "video"))
+        used = n - len(self.unchecked & {r["rel"] for r in rows})
+        self.summary.set(f"파일 {n}개 (답변에 사용 {used}) · 읽은 문서 {sum(1 for r in rows if r['status'] == 'ok')} · "
+                         f"DRM {len(drm)} (메모 {memo}) · 이미지·동영상 {media}")
+
+    def _all_items(self, parent=""):
+        for i in self.tree.get_children(parent):
+            yield i
+            yield from self._all_items(i)
+
+    def _selected_rel(self) -> str | None:
+        sel = self.tree.selection()
+        return sel[0][2:] if sel and sel[0].startswith("f:") else None
+
+    def _on_tree_click(self, e):
+        if self.tree.identify_column(e.x) == "#1":
+            item = self.tree.identify_row(e.y)
+            if item.startswith("f:"):
+                self._toggle(item[2:])
+                return "break"
+        return None
+
+    def _on_tree_double(self, e):
+        item = self.tree.identify_row(e.y)
+        if item.startswith("f:") and self.tree.identify_column(e.x) != "#1":
+            self.open_memo(item[2:])
+            return "break"
+        return None
+
+    def _on_tree_menu(self, e):
+        item = self.tree.identify_row(e.y)
+        if item.startswith("f:"):
+            self.tree.selection_set(item)
+            self.menu.tk_popup(e.x_root, e.y_root)
+
+    def _toggle(self, rel):
+        if not rel:
+            return
+        self.unchecked.symmetric_difference_update({rel})
+        self.refresh_tree()
+
+    def _set_all(self, on: bool):
+        self.unchecked = set() if on else {r["rel"] for r in self.nb.files()} if self.nb else set()
+        self.refresh_tree()
+
+    def _open_selected_file(self):
+        rel = self._selected_rel()
+        if rel and self.nb:
+            open_path(self.nb.abspath(rel))
+
+    def _open_memo_selected(self):
+        rel = self._selected_rel()
+        if rel:
+            self.open_memo(rel)
+
+    # ---------------------------------------------------------------- 메모 창
+    def open_memo(self, rel: str):
+        r = self.nb.file(rel) if self.nb else None
+        if r is None:
+            return
+        win = tk.Toplevel(self.root)
+        win.title(f"메모 — {r['name']}")
+        win.transient(self.root)
+        win.geometry("560x460")
+        body = ttk.Frame(win, padding=14)
+        body.pack(fill="both", expand=True)
+        icon, label, _ = self._file_state(r)
+        head = ttk.Frame(body)
+        head.pack(fill="x")
+        ttk.Label(head, image=self.icons.get(icon, self.icons["other"])).pack(side="left")
+        ttk.Label(head, text=" " + r["name"], style="Head.TLabel").pack(side="left")
+        mtime = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["mtime"]))
+        info = f"경로: {r['rel']}\n상태: {label}{' — ' + r['reason'] if r['reason'] else ''}\n크기: {r['size']:,} 바이트 · 수정: {mtime}"
+        ttk.Label(body, text=info, style="Muted.TLabel", justify="left").pack(anchor="w", pady=(6, 6))
+        if r["status"] == "drm":
+            tip = "DRM이 걸린 파일이라 내용을 읽지 않습니다. 이 파일에 무엇이 들어 있는지 간단히 적어 두면 질문할 때 함께 검색되고, 답변에 '사용자 메모'로 표시됩니다."
+        else:
+            tip = "이 파일에 대한 메모를 남기면 질문할 때 함께 검색됩니다."
+        if Notebook.memo_is_stale(r):
+            tip = "⚠ 메모를 쓴 뒤 파일이 바뀌었습니다. 내용이 맞는지 확인하고 다시 저장하세요.\n" + tip
+        ttk.Label(body, text=tip, wraplength=520, justify="left").pack(anchor="w")
+        if r["caption"]:
+            ttk.Label(body, text="AI 이미지 설명: " + r["caption"], style="Muted.TLabel", wraplength=520,
+                      justify="left").pack(anchor="w", pady=(6, 0))
+        txt = tk.Text(body, height=8, wrap="word", font=self.font, relief="solid", borderwidth=1, undo=True)
+        txt.pack(fill="both", expand=True, pady=(8, 8))
+        txt.insert("1.0", r["memo"] or "")
+        txt.focus_set()
+        btns = ttk.Frame(body)
+        btns.pack(fill="x")
+
+        def save(_e=None):
+            self.save_memo(rel, txt.get("1.0", "end"))
+            win.destroy()
+            return "break"
+
+        def delete():
+            if messagebox.askyesno("메모 삭제", "이 파일의 메모를 삭제할까요?", parent=win):
+                self.save_memo(rel, "")
+                win.destroy()
+
+        ttk.Button(btns, text="파일 열기", command=lambda: open_path(self.nb.abspath(rel))).pack(side="left")
+        ttk.Button(btns, text="닫기", command=win.destroy).pack(side="right")
+        ttk.Button(btns, text="저장 (Ctrl+Enter)", style="Accent.TButton", command=save).pack(side="right", padx=6)
+        if r["memo"]:
+            ttk.Button(btns, text="메모 삭제", command=delete).pack(side="right")
+        txt.bind("<Control-Return>", save)
+        win.bind("<Escape>", lambda e: win.destroy())
+        self.memo_window = win  # 테스트에서 접근
+        self.memo_text = txt
+        self.memo_save = save
+        return win
+
+    def save_memo(self, rel: str, memo: str):
+        self.nb.set_memo(rel, memo)
+        self.refresh_tree()
+        self.status.set(f"메모 저장: {rel}" if memo.strip() else f"메모 삭제: {rel}")
+        self._bg(self._err("index", self._reload_retriever), True)
+
+    def _reload_retriever(self, embed: bool = False):
+        if embed and self.conn.embed_model:
+            try:
+                self.nb.embed_pending(self.conn)
+            except llm.LLMError as e:
+                self.events.put(("status", f"임베딩 실패, 키워드 검색 사용: {e}"))
+        self.events.put(("retriever", Retriever(self.nb.chunks())))
+
+    # ---------------------------------------------------------------- 가운데: 대화
+    def _build_chat(self, parent):
+        f = ttk.Frame(parent, padding=(6, 0))
+        top = ttk.Frame(f)
+        top.pack(fill="x")
+        ttk.Label(top, text="대화", style="Head.TLabel").pack(side="left")
+        ttk.Button(top, text="대화 지우기", command=self.clear_chat).pack(side="right")
+        self.chat = ScrolledText(f, wrap="word", font=(self.font[0], 11), relief="solid", borderwidth=1,
+                                 padx=10, pady=8, state="disabled", cursor="arrow")
+        self.chat.pack(fill="both", expand=True, pady=(4, 6))
+        self.chat.tag_configure("q", foreground="#1f2937", font=(self.font[0], 11, "bold"), spacing1=10)
+        self.chat.tag_configure("a", foreground="#111827", spacing1=4, lmargin1=4, lmargin2=4)
+        self.chat.tag_configure("cite", foreground="#1d4ed8", font=(self.font[0], 9, "bold"))
+        self.chat.tag_configure("src", foreground="#6b7280", font=(self.font[0], 9))
+        self.chat.tag_configure("srclink", foreground="#1d4ed8", font=(self.font[0], 9), underline=True)
+        self.chat.tag_configure("hint", foreground="#6b7280")
+        self._chat_insert("폴더를 열면 안의 문서를 읽어 색인합니다. 그다음 질문하면 문서 내용을 근거로 출처 번호와 함께 답합니다.\n"
+                          "예) \"3분기 예산 얼마였지?\", \"A사 계약 언제 만료돼?\", \"이 폴더 문서들 요약해줘\"\n", "hint")
+        inp = ttk.Frame(f)
+        inp.pack(fill="x")
+        self.input = tk.Text(inp, height=3, wrap="word", font=(self.font[0], 11), relief="solid", borderwidth=1)
+        self.input.pack(side="left", fill="x", expand=True)
+        col = ttk.Frame(inp)
+        col.pack(side="left", padx=(6, 0), fill="y")
+        self.ask_btn = ttk.Button(col, text="질문하기", style="Accent.TButton", command=self.ask)
+        self.ask_btn.pack(fill="x")
+        self.ask_stop_btn = ttk.Button(col, text="중지", command=self.stop_answer.set, state="disabled")
+        self.ask_stop_btn.pack(fill="x", pady=(4, 0))
+        self.input.bind("<Return>", lambda e: (self.ask(), "break")[1])
+        self.input.bind("<Shift-Return>", lambda e: None)
+        ttk.Label(f, text="Enter: 질문 · Shift+Enter: 줄바꿈 · 답변의 [번호]를 누르면 오른쪽에 원문이 표시됩니다.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
+        return f
+
+    def _chat_insert(self, text, *tags):
+        self.chat.config(state="normal")
+        self.chat.insert("end", text, tags)
+        self.chat.config(state="disabled")
+        self.chat.see("end")
+
+    def clear_chat(self):
+        self.history.clear()
+        self.chat.config(state="normal")
+        self.chat.delete("1.0", "end")
+        self.chat.config(state="disabled")
+
+    def ask(self):
+        q = self.input.get("1.0", "end").strip()
+        if not q or (self.answer_thread and self.answer_thread.is_alive()):
+            return
+        if self.retriever is None:
+            messagebox.showinfo("색인 필요", "먼저 폴더를 열고 색인이 끝날 때까지 기다려 주세요.")
+            return
+        self.input.delete("1.0", "end")
+        self.msg_no += 1
+        self._chat_insert(("\n" if self.chat.index("end-1c") != "1.0" else "") + "Q. " + q + "\n", "q")
+        self.chat.config(state="normal")
+        self.chat.mark_set(f"ans{self.msg_no}", "end-1c")
+        self.chat.mark_gravity(f"ans{self.msg_no}", "left")
+        self.chat.config(state="disabled")
+        self.stop_answer.clear()
+        self.ask_btn.config(state="disabled")
+        self.ask_stop_btn.config(state="normal")
+        self.status.set("관련 문서를 찾는 중…")
+        allowed = None
+        if self.unchecked:
+            allowed = {r["rel"] for r in self.nb.files()} - self.unchecked
+        history = list(self.history)
+        self.answer_thread = self._bg(self._err("answer", self._answer_worker), q, history, allowed, self.retriever)
+
+    def _answer_worker(self, q, history, allowed, retriever):
+        sq = answer.search_query(q, history)
+        qvec = None
+        if retriever.has_vectors and self.conn.embed_model:
+            try:
+                qvec = llm.embed(self.conn.base_url, self.conn.api_key, self.conn.embed_model, [sq])[0]
+            except llm.LLMError:
+                qvec = None
+        hits = retriever.search(sq, k=int(self.cfg.get("top_k", 8)), query_vec=qvec, allowed=allowed)
+        self.events.put(("status", f"자료 {len(hits)}개로 답변 작성 중… ({self.conn.chat_model})"))
+        msgs = answer.build_messages(q, hits, history)
+        filt = llm.ThinkFilter()
+
+        def on_tok(t):
+            out = filt.feed(t)
+            if out:
+                self.events.put(("tok", out))
+
+        raw = llm.chat(self.conn.base_url, self.conn.api_key, self.conn.chat_model, msgs,
+                       on_token=on_tok, should_stop=self.stop_answer.is_set)
+        rest = filt.flush()
+        if rest:
+            self.events.put(("tok", rest))
+        self.events.put(("answer", q, llm.strip_think(raw), hits))
+
+    def _render_answer(self, q, text, hits):
+        no = self.msg_no
+        self.chat.config(state="normal")
+        self.chat.delete(f"ans{no}", "end-1c")
+        pos = 0
+        for m in answer.CITE_RE.finditer(text):
+            self.chat.insert("end", text[pos:m.start()], ("a",))
+            k = int(m.group(1))
+            if 1 <= k <= len(hits):
+                tag = f"c{no}_{k}"
+                self.chat.insert("end", m.group(0), ("a", "cite", tag))
+                self.chat.tag_bind(tag, "<Button-1>", lambda e, n=no, kk=k, hh=hits: self.show_source(hh, kk))
+                self.chat.tag_bind(tag, "<Enter>", lambda e: self.chat.config(cursor="hand2"))
+                self.chat.tag_bind(tag, "<Leave>", lambda e: self.chat.config(cursor="arrow"))
+            else:
+                self.chat.insert("end", m.group(0), ("a",))
+            pos = m.end()
+        self.chat.insert("end", text[pos:] + "\n", ("a",))
+        cited = answer.cited_numbers(text, len(hits))
+        if cited:
+            self.chat.insert("end", "출처  ", ("src",))
+            for k in cited:
+                tag = f"s{no}_{k}"
+                self.chat.insert("end", f"[{k}] {answer.source_label(hits[k - 1])}", ("srclink", tag))
+                self.chat.tag_bind(tag, "<Button-1>", lambda e, kk=k, hh=hits: self.show_source(hh, kk))
+                self.chat.insert("end", "   ", ("src",))
+            self.chat.insert("end", "\n", ("src",))
+        self.chat.config(state="disabled")
+        self.chat.see("end")
+        self.history.append((q, text))
+        self.answer_hits = hits
+        self._fill_source_list(hits, cited)
+        if cited:
+            self.show_source(hits, cited[0])
+
+    # ---------------------------------------------------------------- 오른쪽: 출처 보기
+    def _build_viewer(self, parent):
+        f = ttk.Frame(parent, padding=(6, 0, 0, 0))
+        ttk.Label(f, text="출처 보기", style="Head.TLabel").pack(anchor="w")
+        self.src_list = tk.Listbox(f, height=8, font=(self.font[0], 9), activestyle="none", relief="solid", borderwidth=1)
+        self.src_list.pack(fill="x", pady=(4, 6))
+        self.src_list.bind("<<ListboxSelect>>", self._on_src_select)
+        self.src_title = tk.StringVar(value="답변의 [번호]를 누르면 근거 원문이 여기에 표시됩니다.")
+        ttk.Label(f, textvariable=self.src_title, style="Head.TLabel", wraplength=300).pack(anchor="w")
+        self.viewer = ScrolledText(f, wrap="word", font=(self.font[0], 10), relief="solid", borderwidth=1,
+                                   padx=8, pady=6, state="disabled", background="#fbfbf8")
+        self.viewer.pack(fill="both", expand=True, pady=(4, 6))
+        self.viewer.tag_configure("loc", foreground="#6b7280", font=(self.font[0], 9, "bold"), spacing1=8)
+        b = ttk.Frame(f)
+        b.pack(fill="x")
+        self.view_rel = None
+        ttk.Button(b, text="파일 열기", command=lambda: self.view_rel and open_path(self.nb.abspath(self.view_rel))).pack(side="left")
+        ttk.Button(b, text="메모", command=lambda: self.view_rel and self.open_memo(self.view_rel)).pack(side="left", padx=4)
+        return f
+
+    def _fill_source_list(self, hits, cited):
+        self.src_list.delete(0, "end")
+        for k, h in enumerate(hits, 1):
+            mark = "●" if k in cited else "○"
+            self.src_list.insert("end", f"{mark} [{k}] {answer.source_label(h)}")
+
+    def _on_src_select(self, _e):
+        sel = self.src_list.curselection()
+        if sel and self.answer_hits:
+            self.show_source(self.answer_hits, sel[0] + 1)
+
+    def _set_viewer(self, title, parts):
+        self.src_title.set(title)
+        self.viewer.config(state="normal")
+        self.viewer.delete("1.0", "end")
+        for loc, text in parts:
+            if loc:
+                self.viewer.insert("end", loc + "\n", ("loc",))
+            self.viewer.insert("end", text.strip() + "\n")
+        self.viewer.config(state="disabled")
+        self.viewer.see("1.0")
+
+    def show_source(self, hits, k):
+        h = hits[k - 1]
+        self.view_rel = h.rel
+        self._set_viewer(f"[{k}] {answer.source_label(h)}", [(h.loc, h.text)])
+        self.src_list.selection_clear(0, "end")
+        if k - 1 < self.src_list.size():
+            self.src_list.selection_set(k - 1)
+        if self.tree.exists("f:" + h.rel):
+            self.tree.selection_set("f:" + h.rel)
+            self.tree.see("f:" + h.rel)
+
+    def _show_file_in_viewer(self, rel):
+        if not rel or not self.nb:
+            return
+        r = self.nb.file(rel)
+        rows = self.nb.file_chunks(rel)
+        self.view_rel = rel
+        parts = [(row["loc"] or "본문", row["text"]) for row in rows]
+        if not parts:
+            parts = [("", f"{STATUS_LABEL.get(r['status'], r['status'])}: {r['reason'] or '읽은 내용 없음'}")]
+        self._set_viewer(f"{r['name']} — {STATUS_LABEL.get(r['status'], r['status'])}", parts)
+
+    # ---------------------------------------------------------------- 폴더/색인
+    def choose_folder(self):
+        d = filedialog.askdirectory(title="문서 폴더 선택", initialdir=self.cfg.get("last_folder") or str(Path.home()))
+        if d:
+            self.open_folder(d)
+
+    def open_folder(self, folder):
+        if self.index_thread and self.index_thread.is_alive():
+            messagebox.showinfo("색인 중", "현재 색인이 끝난 뒤에 다른 폴더를 열 수 있습니다.")
+            return
+        if self.nb:
+            self.nb.close()
+        self.nb = Notebook(folder)
+        self.retriever = None
+        self.unchecked = set()
+        self.clear_chat()
+        self.cfg["last_folder"] = str(Path(folder))
+        save_config(self.cfg)
+        self.folder_label.set(str(Path(folder)))
+        self.refresh_tree()
+        self.rescan()
+
+    def rescan(self):
+        if not self.nb or (self.index_thread and self.index_thread.is_alive()):
+            return
+        self.stop_index.clear()
+        self.rescan_btn.config(state="disabled")
+        self.stop_btn.config(state="normal")
+        self.status.set("폴더를 확인하는 중…")
+
+        def work():
+            stats = self.nb.scan(self.conn, lambda i, n, m: self.events.put(("progress", i, n, m)), self.stop_index)
+            self.events.put(("indexed", stats, Retriever(self.nb.chunks())))
+
+        self.index_thread = self._bg(self._err("index", work))
+
+    # ================================================================ 이벤트 처리
+    def _poll(self):
+        try:
+            while True:
+                ev = self.events.get_nowait()
+                kind = ev[0]
+                if kind == "connected":
+                    self._on_connected(ev[1])
+                elif kind == "discovered":
+                    self._on_discovered(ev[1])
+                elif kind == "login_error":
+                    self.connect_btn.config(state="normal")
+                    self.login_status.set("연결 실패: " + ev[1])
+                elif kind == "progress":
+                    _, i, n, m = ev
+                    self.progress.config(maximum=max(n, 1), value=i)
+                    self.status.set(f"[{i}/{n}] {m}")
+                elif kind == "indexed":
+                    self._on_indexed(ev[1], ev[2])
+                elif kind == "retriever":
+                    self.retriever = ev[1]
+                elif kind == "index_error":
+                    self.rescan_btn.config(state="normal")
+                    self.stop_btn.config(state="disabled")
+                    self.status.set("색인 오류: " + ev[1])
+                    messagebox.showerror("색인 오류", ev[1])
+                elif kind == "status":
+                    self.status.set(ev[1])
+                elif kind == "tok":
+                    self._chat_insert(ev[1], "a")
+                elif kind == "answer":
+                    self._render_answer(ev[1], ev[2], ev[3])
+                    self.ask_btn.config(state="normal")
+                    self.ask_stop_btn.config(state="disabled")
+                    self.status.set("답변 완료" + (" (중지됨)" if self.stop_answer.is_set() else ""))
+                elif kind == "answer_error":
+                    self.ask_btn.config(state="normal")
+                    self.ask_stop_btn.config(state="disabled")
+                    self._chat_insert("\n⚠ 오류: " + ev[1] + "\n", "hint")
+                    self.status.set("오류: " + ev[1])
+        except queue.Empty:
+            pass
+        self._after_id = self.root.after(40, self._poll)
+
+    def _on_discovered(self, found):
+        if not found:
+            self.login_status.set("응답하는 LLM 서버를 찾지 못했습니다. 서버 주소(IP:포트)를 관리자에게 확인하세요. "
+                                  "흔한 포트: Ollama 11434, LM Studio 1234, vLLM 8000, llama.cpp 8080")
+            return
+        url, name, models = next(((u, n, m) for u, n, m in found if m), found[0])
+        self.url_var.set(url)
+        lines = ", ".join(f"{n}({u.split('//')[1].split('/')[0]})" for u, n, _ in found)
+        self.login_status.set(f"찾은 서버: {lines} → {name} 주소를 입력했습니다. [연결]을 누르세요.")
+
+    def _on_indexed(self, stats, retriever):
+        self.retriever = retriever
+        self.rescan_btn.config(state="normal")
+        self.stop_btn.config(state="disabled")
+        self.progress.config(value=0)
+        self.refresh_tree()
+        msg = (f"색인 완료 — 파일 {stats['total']}개 (새로 읽음 {stats['updated']}, 삭제 {stats['removed']}), "
+               f"DRM {stats['drm']}개 · 검색: {'의미+키워드' if retriever.has_vectors else '키워드'}")
+        if stats["errors"]:
+            msg += " · " + " / ".join(stats["errors"])
+        self.status.set(msg)
+
+    def on_close(self):
+        try:
+            self.root.after_cancel(self._after_id)
+        except (tk.TclError, AttributeError):
+            pass
+        self.stop_index.set()
+        self.stop_answer.set()
+        save_config(self.cfg)
+        self.root.destroy()
+
+
+def main():
+    if "--self-test" in sys.argv:
+        import selftest
+        out = sys.argv[sys.argv.index("--self-test") + 1] if len(sys.argv) > sys.argv.index("--self-test") + 1 \
+            else str(app_home() / "selftest.txt")
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        ok = selftest.run(out)
+        if "--no-gui" in sys.argv:
+            sys.exit(0 if ok else 1)
+    root = tk.Tk()
+    App(root)
+    if "--smoke-test" in sys.argv or "--self-test" in sys.argv:
+        root.after(1500, root.destroy)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
