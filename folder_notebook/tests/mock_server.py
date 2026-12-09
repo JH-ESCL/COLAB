@@ -19,9 +19,41 @@ def fake_embedding(text: str, dim: int = 128) -> list[float]:
     return (v / n if n else v).tolist()
 
 
+STUDIO_JSON = {
+    "mindmap": {"title": "폴더 문서 요약", "children": [
+        {"title": "예산", "sources": [1], "children": [{"title": "3분기 예산 1억 2천만 원", "sources": [1]},
+                                                       {"title": "인건비 비중 60%", "sources": [1]}]},
+        {"title": "장비", "sources": [2], "children": [{"title": "GPU 서버 3대 도입", "sources": [2]}]},
+        {"title": "보안", "sources": [3], "children": [{"title": "비밀번호 90일마다 변경", "sources": [3],
+                                                      "children": [{"title": "USB 사용 금지", "sources": [3]}]}]}]},
+    "infographic": {"title": "2026년 운영 현황", "subtitle": "예산·장비·실적 한눈에 보기",
+                    "stats": [{"value": "1억 2천만 원", "label": "3분기 예산", "sources": [1]},
+                              {"value": "4.3점", "label": "고객 만족도", "sources": [2]}],
+                    "chart": {"title": "분기별 매출", "unit": "억원", "labels": ["1분기", "2분기", "3분기"],
+                              "values": [12, 15, 18], "sources": [2]},
+                    "sections": [{"heading": "예산", "points": ["3분기 예산 확정", "인건비 60%"], "sources": [1]},
+                                 {"heading": "장비", "points": ["GPU 서버 도입"], "sources": [2]},
+                                 {"heading": "보안", "points": ["USB 금지"], "sources": [3]}],
+                    "conclusion": "예산과 장비 계획이 확정되었습니다."},
+    "report": {"title": "운영 현황 보고서", "summary": "3분기 예산이 확정되었고 장비 도입이 계획되었습니다.",
+               "sections": [{"heading": "1. 예산", "paragraphs": ["3분기 총 예산은 1억 2천만 원입니다."],
+                             "bullets": ["인건비 60%"], "sources": [1]},
+                            {"heading": "2. 장비", "paragraphs": ["GPU 서버를 도입합니다."], "bullets": [], "sources": [2]}],
+               "table": {"title": "분기별 매출", "columns": ["분기", "매출"], "rows": [["1분기", "12"], ["2분기", "15"]],
+                         "sources": [2]},
+               "conclusion": "계획대로 진행이 필요합니다."},
+    "slides": {"title": "운영 현황", "subtitle": "2026년 하반기",
+               "slides": [{"title": "개요", "bullets": ["예산 확정", "장비 도입"], "notes": "개요입니다.", "sources": [1]},
+                          {"title": "예산", "bullets": ["1억 2천만 원", "인건비 60%"], "notes": "예산 설명", "sources": [1]},
+                          {"title": "결론", "bullets": ["계획대로 진행"], "notes": "", "sources": [2]}]},
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     api_key = "test-key"
     requests = []
+    max_chars = 10 ** 9      # 이보다 긴 요청은 '컨텍스트 초과'로 거부
+    broken_once = set()      # 이 종류는 첫 응답을 깨진 JSON으로
 
     def log_message(self, *a):
         pass
@@ -44,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth():
             return
         if self.path == "/v1/models":
-            self._json(200, {"data": [{"id": m} for m in ("qwen3:8b", "bge-m3", "qwen2.5vl:7b")]})
+            self._json(200, {"data": [{"id": "qwen36-35b-a3b", "max_model_len": 131072},
+                                      {"id": "gemma4-31b-it"}, {"id": "bge-m3"}]})
         else:
             self._json(404, {})
 
@@ -53,6 +86,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Handler.requests.append((self.path, req))
+        if self.path not in ("/v1/embeddings", "/v1/chat/completions"):
+            self._json(404, {"error": "not found"})
+            return
         if self.path == "/v1/embeddings":
             if req["model"] != "bge-m3":
                 self._json(400, {"error": "not an embedding model"})
@@ -60,9 +96,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"data": [{"index": i, "embedding": fake_embedding(t)} for i, t in enumerate(req["input"])]})
             return
         msgs = req["messages"]
+        size = sum(len(m["content"]) if isinstance(m["content"], str) else 1000 for m in msgs)
+        if size > Handler.max_chars:
+            self._json(400, {"error": {"message": f"This model's maximum context length is 4096 tokens. "
+                                                  f"However, you requested {size} tokens"}})
+            return
         last = msgs[-1]["content"]
+        system = msgs[0]["content"] if isinstance(msgs[0]["content"], str) else ""
+        kind = re.search(r"형식 ID: (\w+)", system)
         if isinstance(last, list):  # 비전 요청
             reply = "막대 차트 이미지입니다. 2026년 분기별 매출이 표시되어 있습니다."
+        elif kind:
+            k = kind.group(1)
+            if k in Handler.broken_once and not any(m["role"] == "assistant" for m in msgs):
+                reply = "<think>구성 중</think>```json\n{\"title\": \"깨짐\", \"children\": [ \n```"
+            else:
+                reply = "<think>구성 중</think>```json\n" + json.dumps(STUDIO_JSON[k], ensure_ascii=False) + "\n```"
+        elif "생각태그" in last:  # 여는 <think> 없이 닫는 태그만 오는 Qwen 템플릿 흉내
+            reply = "질문을 분석하는 중입니다. 자료 1을 봅니다.\n</think>\n\n태그 처리 확인 답변입니다 [1, 2]."
         else:
             m = re.search(r"\[1\] 출처: (.+)\n(.+)", last)
             if m and "관련 자료를 찾지 못했습니다" not in last:

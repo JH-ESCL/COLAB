@@ -18,15 +18,20 @@ from tkinter.scrolledtext import ScrolledText
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import answer  # noqa: E402
+import studio  # noqa: E402
 import icons  # noqa: E402
 import llm_client as llm  # noqa: E402
 from index_store import STATUS_LABEL, Conn, Notebook, app_home  # noqa: E402
 from retriever import Retriever  # noqa: E402
 
 NONE = "(사용 안 함)"
+SAME = "(대화 모델과 같음)"
+AUTO = "자동"
+OLLAMA_AUTO_CAP = 32768
+CTX_PRESETS = [AUTO, "8192", "16384", "32768", "65536", "131072", "262144"]
 CONFIG_PATH = Path(os.environ.get("FOLDER_NOTEBOOK_CONFIG", Path.home() / ".folder_notebook.json"))
 DEFAULTS = {"base_url": "http://localhost:11434/v1", "api_key": "", "save_key": False, "chat_model": "",
-            "embed_model": "", "vision_model": "", "last_folder": "", "top_k": 8}
+            "embed_model": "", "vision_model": "", "last_folder": "", "context": AUTO}
 FILTERS = ["전체", "읽은 문서", "DRM 전체", "DRM · 메모 없음", "이미지·동영상", "메모 있음"]
 
 
@@ -166,7 +171,7 @@ class App:
         for r, (label, var, hint) in enumerate([
             ("대화 모델", self.chat_var, "질문에 답할 모델 (예: qwen3, qwen2.5)"),
             ("임베딩 모델", self.embed_var, "선택: 의미 검색용 (예: bge-m3). 없으면 키워드 검색만"),
-            ("비전 모델", self.vision_var, "선택: 이미지·동영상 설명용 (예: qwen2.5-vl)"),
+            ("비전 모델", self.vision_var, "선택: 이미지 설명용. Gemma처럼 이미지를 이해하는 모델은 '대화 모델과 같음'"),
         ], start=6):
             ttk.Label(box, text=label).grid(row=r * 2, column=0, sticky="w", **pad)
             cb = ttk.Combobox(box, textvariable=var, width=44)
@@ -174,9 +179,15 @@ class App:
             ttk.Label(box, text=hint, style="Muted.TLabel").grid(row=r * 2 + 1, column=1, sticky="w", padx=4)
             self.model_boxes.append(cb)
 
-        ttk.Label(box, text="참조 조각 수").grid(row=18, column=0, sticky="w", **pad)
-        self.topk_var = tk.IntVar(value=int(self.cfg.get("top_k", 8)))
-        ttk.Spinbox(box, from_=3, to=20, textvariable=self.topk_var, width=6).grid(row=18, column=1, sticky="w", **pad)
+        ttk.Label(box, text="컨텍스트 길이").grid(row=18, column=0, sticky="w", **pad)
+        ctxrow = ttk.Frame(box)
+        ctxrow.grid(row=18, column=1, sticky="ew", **pad)
+        self.ctx_var = tk.StringVar(value=str(self.cfg.get("context", AUTO)))
+        ttk.Combobox(ctxrow, textvariable=self.ctx_var, values=CTX_PRESETS, width=10).pack(side="left")
+        self.ctx_info = tk.StringVar(value="토큰 단위. 클수록 한 번에 더 많은 문서를 봅니다(NotebookLM 방식)")
+        ttk.Label(ctxrow, textvariable=self.ctx_info, style="Muted.TLabel").pack(side="left", padx=8)
+        self.detected_ctx: int | None = None
+        self.model_boxes[0].bind("<<ComboboxSelected>>", lambda e: self._detect_ctx())
 
         self.start_btn = ttk.Button(box, text="시작하기  →", style="Accent.TButton", command=self.start, state="disabled")
         self.start_btn.grid(row=19, column=1, sticky="e", pady=(16, 4))
@@ -204,15 +215,42 @@ class App:
         self.model_boxes[0].config(values=chat_models)
         self.model_boxes[1].config(values=[NONE] + models)
         self.model_boxes[2].config(values=[NONE] + models)
+        self.model_boxes[2].config(values=[NONE, SAME] + models)
+        emb_keys = ("embed", "bge", "e5", "gte", "nomic")
         if self.chat_var.get() not in models:
-            self.chat_var.set(pick(models, ("qwen",), ("embed", "vl", "vision")) or
-                              pick(models, ("",), ("embed", "bge", "e5", "vl", "vision")) or (models[0] if models else ""))
+            self.chat_var.set(pick(models, ("qwen", "gemma"), emb_keys + ("vl", "vision")) or
+                              pick(models, ("",), emb_keys + ("vl", "vision")) or (models[0] if models else ""))
         if self.embed_var.get() not in models:
-            self.embed_var.set(pick(models, ("embed", "bge", "e5", "gte", "nomic")) or NONE)
-        if self.vision_var.get() not in models:
-            self.vision_var.set(pick(models, ("vl", "vision", "llava")) or NONE)
+            self.embed_var.set(pick(models, emb_keys) or NONE)
+        if self.vision_var.get() not in models and self.vision_var.get() != SAME:
+            vl = pick(models, ("vl", "vision", "llava"))
+            # Gemma 3/4는 이미지를 이해하는 모델 → 대화 모델을 그대로 비전에도 사용
+            self.vision_var.set(vl or (SAME if "gemma" in self.chat_var.get().lower() else NONE))
+        self._detect_ctx()
         self.start_btn.config(state="normal")
         self.login_status.set(f"연결 성공 — 모델 {len(models)}개. 모델을 확인하고 [시작하기]를 누르세요.")
+
+    def _detect_ctx(self):
+        url, key, model = self.url_var.get(), self.key_var.get(), self.chat_var.get().strip()
+        if not model:
+            return
+        self.ctx_info.set(f"{model}의 컨텍스트 길이 확인 중…")
+
+        def work():
+            try:
+                n = llm.detect_context_length(url, key, model)
+                kind = llm.server_kind(url, key)
+            except Exception:  # noqa: BLE001
+                n, kind = None, "openai"
+            self.events.put(("ctx", model, n, kind))
+
+        self._bg(work)
+
+    def _ctx_tokens(self) -> int:
+        v = self.ctx_var.get().strip().replace(",", "")
+        if v.isdigit() and int(v) >= 2048:
+            return int(v)
+        return self.detected_ctx or 32768
 
     def start(self):
         chat = self.chat_var.get().strip()
@@ -220,17 +258,20 @@ class App:
             messagebox.showwarning("모델 필요", "대화 모델을 선택하세요.")
             return
         val = lambda v: "" if v.get().strip() in ("", NONE) else v.get().strip()  # noqa: E731
-        self.conn = Conn(self.url_var.get().strip(), self.key_var.get().strip(), chat, val(self.embed_var), val(self.vision_var))
+        vision = chat if self.vision_var.get() == SAME else val(self.vision_var)
+        self.conn = Conn(self.url_var.get().strip(), self.key_var.get().strip(), chat, val(self.embed_var), vision,
+                         self._ctx_tokens())
         self.cfg.update(base_url=self.conn.base_url, api_key=self.conn.api_key, save_key=self.save_key_var.get(),
-                        chat_model=chat, embed_model=self.conn.embed_model, vision_model=self.conn.vision_model,
-                        top_k=int(self.topk_var.get() or 8))
+                        chat_model=chat, embed_model=self.conn.embed_model,
+                        vision_model=SAME if self.vision_var.get() == SAME else self.conn.vision_model,
+                        context=self.ctx_var.get().strip() or AUTO)
         save_config(self.cfg)
         self.login_frame.pack_forget()
         if self.main_frame is None:
             self.main_frame = self._build_main()
         self.main_frame.pack(fill="both", expand=True)
-        self.conn_label.set(f"● {self.conn.chat_model}  ·  임베딩: {self.conn.embed_model or '없음(키워드 검색)'}"
-                            f"  ·  비전: {self.conn.vision_model or '없음'}")
+        self.conn_label.set(f"● {self.conn.chat_model} ({self.conn.context_tokens:,} 토큰)  ·  임베딩: "
+                            f"{self.conn.embed_model or '없음(키워드 검색)'}  ·  비전: {self.conn.vision_model or '없음'}")
         if self.nb is None and self.cfg.get("last_folder") and Path(self.cfg["last_folder"]).is_dir():
             self.open_folder(self.cfg["last_folder"])
 
@@ -526,6 +567,14 @@ class App:
         top.pack(fill="x")
         ttk.Label(top, text="대화", style="Head.TLabel").pack(side="left")
         ttk.Button(top, text="대화 지우기", command=self.clear_chat).pack(side="right")
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", pady=(4, 0))
+        ttk.Label(bar, text="만들기", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+        self.studio_btns = []
+        for kind in ("mindmap", "infographic", "report", "slides"):
+            b = ttk.Button(bar, text=studio.KINDS[kind][0], command=lambda k=kind: self.studio_dialog(k))
+            b.pack(side="left", padx=2)
+            self.studio_btns.append(b)
         self.chat = ScrolledText(f, wrap="word", font=(self.font[0], 11), relief="solid", borderwidth=1,
                                  padx=10, pady=8, state="disabled", cursor="arrow")
         self.chat.pack(fill="both", expand=True, pady=(4, 6))
@@ -536,7 +585,8 @@ class App:
         self.chat.tag_configure("srclink", foreground="#1d4ed8", font=(self.font[0], 9), underline=True)
         self.chat.tag_configure("hint", foreground="#6b7280")
         self._chat_insert("폴더를 열면 안의 문서를 읽어 색인합니다. 그다음 질문하면 문서 내용을 근거로 출처 번호와 함께 답합니다.\n"
-                          "예) \"3분기 예산 얼마였지?\", \"A사 계약 언제 만료돼?\", \"이 폴더 문서들 요약해줘\"\n", "hint")
+                          "예) \"3분기 예산 얼마였지?\", \"A사 계약 언제 만료돼?\", \"이 폴더 문서들 요약해줘\"\n"
+                          "자료 만들기: 위 [마인드맵][인포그래픽][보고서][슬라이드] 버튼, 또는 \"예산 내용을 슬라이드로 만들어줘\"처럼 요청\n", "hint")
         inp = ttk.Frame(f)
         inp.pack(fill="x")
         self.input = tk.Text(inp, height=3, wrap="word", font=(self.font[0], 11), relief="solid", borderwidth=1)
@@ -565,16 +615,9 @@ class App:
         self.chat.delete("1.0", "end")
         self.chat.config(state="disabled")
 
-    def ask(self):
-        q = self.input.get("1.0", "end").strip()
-        if not q or (self.answer_thread and self.answer_thread.is_alive()):
-            return
-        if self.retriever is None:
-            messagebox.showinfo("색인 필요", "먼저 폴더를 열고 색인이 끝날 때까지 기다려 주세요.")
-            return
-        self.input.delete("1.0", "end")
+    def _begin_turn(self, label: str):
         self.msg_no += 1
-        self._chat_insert(("\n" if self.chat.index("end-1c") != "1.0" else "") + "Q. " + q + "\n", "q")
+        self._chat_insert(("\n" if self.chat.index("end-1c") != "1.0" else "") + label + "\n", "q")
         self.chat.config(state="normal")
         self.chat.mark_set(f"ans{self.msg_no}", "end-1c")
         self.chat.mark_gravity(f"ans{self.msg_no}", "left")
@@ -582,39 +625,189 @@ class App:
         self.stop_answer.clear()
         self.ask_btn.config(state="disabled")
         self.ask_stop_btn.config(state="normal")
-        self.status.set("관련 문서를 찾는 중…")
-        allowed = None
-        if self.unchecked:
-            allowed = {r["rel"] for r in self.nb.files()} - self.unchecked
-        history = list(self.history)
-        self.answer_thread = self._bg(self._err("answer", self._answer_worker), q, history, allowed, self.retriever)
+        for b in self.studio_btns:
+            b.config(state="disabled")
+
+    def _end_turn(self):
+        self.ask_btn.config(state="normal")
+        self.ask_stop_btn.config(state="disabled")
+        for b in self.studio_btns:
+            b.config(state="normal")
+
+    def _busy(self) -> bool:
+        return bool(self.answer_thread and self.answer_thread.is_alive())
+
+    def _allowed(self):
+        return ({r["rel"] for r in self.nb.files()} - self.unchecked) if self.unchecked else None
+
+    def _query_vec(self, retriever, text):
+        if retriever.has_vectors and self.conn.embed_model:
+            try:
+                return llm.embed(self.conn.base_url, self.conn.api_key, self.conn.embed_model, [text])[0]
+            except llm.LLMError:
+                return None
+        return None
+
+    def ask(self):
+        q = self.input.get("1.0", "end").strip()
+        if not q or self._busy():
+            return
+        if self.retriever is None:
+            messagebox.showinfo("색인 필요", "먼저 폴더를 열고 색인이 끝날 때까지 기다려 주세요.")
+            return
+        kind = studio.detect_request(q)
+        if kind:  # '…마인드맵으로 만들어줘' 같은 요청 → 스튜디오로
+            self.input.delete("1.0", "end")
+            self.generate_artifact(kind, studio.topic_of(q), request_text=q)
+            return
+        self.input.delete("1.0", "end")
+        self._begin_turn("Q. " + q)
+        self.status.set("관련 문서를 모으는 중…")
+        self.answer_thread = self._bg(self._err("answer", self._answer_worker), q, list(self.history), self._allowed(),
+                                      self.retriever)
 
     def _answer_worker(self, q, history, allowed, retriever):
         sq = answer.search_query(q, history)
-        qvec = None
-        if retriever.has_vectors and self.conn.embed_model:
+        qvec = self._query_vec(retriever, sq)
+        budget = answer.context_budget(self.conn.context_tokens)
+        for attempt in range(4):
+            hits, mode = answer.build_context(retriever, sq, budget, allowed, qvec)
+            files = len({h.rel for h in hits})
+            chars = sum(len(h.text) for h in hits)
+            what = f"문서 전체({files}개 파일)" if mode == "전체" else f"관련 조각 {len(hits)}개({files}개 파일)"
+            self.events.put(("status", f"{what}, 약 {chars:,}자를 읽고 답변 작성 중… ({self.conn.chat_model})"))
+            msgs = answer.build_messages(q, hits, history)
+            filt = llm.ThinkFilter()
+
+            def on_tok(t):
+                out = filt.feed(t)
+                if out:
+                    self.events.put(("tok", out))
+
             try:
-                qvec = llm.embed(self.conn.base_url, self.conn.api_key, self.conn.embed_model, [sq])[0]
-            except llm.LLMError:
-                qvec = None
-        hits = retriever.search(sq, k=int(self.cfg.get("top_k", 8)), query_vec=qvec, allowed=allowed)
-        self.events.put(("status", f"자료 {len(hits)}개로 답변 작성 중… ({self.conn.chat_model})"))
-        msgs = answer.build_messages(q, hits, history)
-        filt = llm.ThinkFilter()
-
-        def on_tok(t):
-            out = filt.feed(t)
-            if out:
-                self.events.put(("tok", out))
-
-        raw = llm.chat(self.conn.base_url, self.conn.api_key, self.conn.chat_model, msgs,
-                       on_token=on_tok, should_stop=self.stop_answer.is_set)
+                raw = llm.chat(self.conn.base_url, self.conn.api_key, self.conn.chat_model, msgs,
+                               on_token=on_tok, should_stop=self.stop_answer.is_set, num_ctx=self.conn.context_tokens)
+                break
+            except llm.ContextTooLong:
+                if attempt == 3:
+                    raise
+                budget = min(budget, chars) // 2  # 서버 컨텍스트가 설정보다 작음 → 실제 보낸 양의 절반으로 재시도
+                self.events.put(("status", f"컨텍스트 초과 → 분량을 줄여 다시 시도({budget:,}자)"))
         rest = filt.flush()
         if rest:
             self.events.put(("tok", rest))
-        self.events.put(("answer", q, llm.strip_think(raw), hits))
+        self.events.put(("answer", q, llm.strip_think(raw), hits, what))
+
+    # ---------------------------------------------------------------- 스튜디오(마인드맵/인포그래픽/보고서/슬라이드)
+    def studio_dialog(self, kind: str):
+        if self._busy():
+            return
+        if self.retriever is None:
+            messagebox.showinfo("색인 필요", "먼저 폴더를 열고 색인이 끝날 때까지 기다려 주세요.")
+            return
+        name = studio.KINDS[kind][0]
+        win = tk.Toplevel(self.root)
+        win.title(f"{name} 만들기")
+        win.transient(self.root)
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"{name} 만들기", style="Head.TLabel").pack(anchor="w")
+        used = len(self.nb.files()) - len(self.unchecked)
+        ttk.Label(body, text=f"'사용'에 체크된 소스 {used}개의 내용을 근거로 만듭니다.", style="Muted.TLabel").pack(anchor="w", pady=(2, 10))
+        ttk.Label(body, text="주제 (비우면 선택된 소스 전체를 종합)").pack(anchor="w")
+        topic = tk.StringVar(value=self.input.get("1.0", "end").strip())
+        ent = ttk.Entry(body, textvariable=topic, width=56)
+        ent.pack(fill="x", pady=(2, 8))
+        ent.focus_set()
+        nvar = tk.IntVar(value=7)
+        if kind == "slides":
+            row = ttk.Frame(body)
+            row.pack(anchor="w", pady=(0, 8))
+            ttk.Label(row, text="슬라이드 수(표지 제외)").pack(side="left")
+            ttk.Spinbox(row, from_=3, to=15, textvariable=nvar, width=5).pack(side="left", padx=6)
+        out = {"mindmap": "HTML(브라우저로 열림)", "infographic": "HTML(브라우저로 열림, 인쇄/PDF 저장 가능)",
+               "report": "Word 문서(.docx)", "slides": "PowerPoint(.pptx)"}[kind]
+        ttk.Label(body, text=f"결과: {out} · 저장 위치: {studio.output_dir()}", style="Muted.TLabel", wraplength=480).pack(anchor="w")
+
+        def go(_e=None):
+            t = topic.get().strip()
+            win.destroy()
+            self.input.delete("1.0", "end")
+            self.generate_artifact(kind, t, n_slides=int(nvar.get() or 7))
+
+        btns = ttk.Frame(body)
+        btns.pack(fill="x", pady=(12, 0))
+        ttk.Button(btns, text="취소", command=win.destroy).pack(side="right")
+        ttk.Button(btns, text="만들기", style="Accent.TButton", command=go).pack(side="right", padx=6)
+        win.bind("<Return>", go)
+        win.bind("<Escape>", lambda e: win.destroy())
+        self.studio_window, self.studio_go = win, go  # 테스트용
+        return win
+
+    def generate_artifact(self, kind: str, topic: str, n_slides: int = 7, request_text: str = ""):
+        if self._busy():
+            return
+        name = studio.KINDS[kind][0]
+        self._begin_turn(f"[{name} 만들기] " + (request_text or (topic or "선택된 소스 전체")))
+        self.status.set(f"{name}에 쓸 자료를 모으는 중…")
+        self.answer_thread = self._bg(self._err("artifact", self._artifact_worker), kind, topic, n_slides,
+                                      self._allowed(), self.retriever)
+
+    def _artifact_worker(self, kind, topic, n_slides, allowed, retriever):
+        name = studio.KINDS[kind][0]
+        qvec = self._query_vec(retriever, topic) if topic else None
+        budget = answer.context_budget(self.conn.context_tokens)
+        for attempt in range(4):
+            hits = studio.gather_context(retriever, topic, allowed, budget, qvec)
+            if not hits:
+                raise llm.LLMError("근거로 쓸 자료가 없습니다. 소스 선택을 확인하세요.")
+            chars = sum(len(h.text) for h in hits)
+            self.events.put(("status", f"{name} 만드는 중… (자료 {len(hits)}개, 약 {chars:,}자 · {self.conn.chat_model})"))
+            try:
+                path, data = studio.generate(
+                    kind, self.conn, hits, topic, n_slides,
+                    on_progress=lambda n: self.events.put(("status", f"{name} 만드는 중… 모델 출력 {n:,}자")),
+                    should_stop=self.stop_answer.is_set)
+                break
+            except llm.ContextTooLong:
+                if attempt == 3:
+                    raise
+                budget = min(budget, chars) // 2
+                self.events.put(("status", f"컨텍스트 초과 → 분량을 줄여 다시 시도({budget:,}자)"))
+        self.events.put(("artifact", kind, path, data, hits))
+
+    def _render_artifact(self, kind, path: Path, data, hits):
+        name = studio.KINDS[kind][0]
+        no = self.msg_no
+        self.chat.config(state="normal")
+        self.chat.delete(f"ans{no}", "end-1c")
+        self.chat.insert("end", f"{name}을(를) 만들었습니다: ", ("a",))
+        self.chat.insert("end", f"{data.get('title', name)}\n", ("a", "q"))
+        for label, tag, fn in (("파일 열기", f"open{no}", lambda e, p=path: open_path(p)),
+                               ("폴더 열기", f"dir{no}", lambda e, p=path: open_path(p.parent))):
+            self.chat.insert("end", label, ("srclink", tag))
+            self.chat.tag_bind(tag, "<Button-1>", fn)
+            self.chat.insert("end", "    ", ("src",))
+        self.chat.insert("end", f"\n{path}\n", ("src",))
+        used = sorted(studio._collect_used(data))
+        if used:
+            self.chat.insert("end", "근거  ", ("src",))
+            for k in used[:12]:
+                tag = f"s{no}_{k}"
+                self.chat.insert("end", f"[{k}] {answer.source_label(hits[k - 1])}", ("srclink", tag))
+                self.chat.tag_bind(tag, "<Button-1>", lambda e, kk=k, hh=hits: self.show_source(hh, kk))
+                self.chat.insert("end", "   ", ("src",))
+            if len(used) > 12:
+                self.chat.insert("end", f"외 {len(used) - 12}개", ("src",))
+            self.chat.insert("end", "\n", ("src",))
+        self.chat.config(state="disabled")
+        self.chat.see("end")
+        self.answer_hits = hits
+        self._fill_source_list(hits, used)
+        self.last_artifact = path
 
     def _render_answer(self, q, text, hits):
+        text = answer.normalize_citations(text)
         no = self.msg_no
         self.chat.config(state="normal")
         self.chat.delete(f"ans{no}", "end-1c")
@@ -778,15 +971,42 @@ class App:
                 elif kind == "status":
                     self.status.set(ev[1])
                 elif kind == "tok":
-                    self._chat_insert(ev[1], "a")
+                    t = ev[1]
+                    if llm.RESET in t:  # 지금까지 나온 건 생각 과정 → 지운다
+                        self.chat.config(state="normal")
+                        self.chat.delete(f"ans{self.msg_no}", "end-1c")
+                        self.chat.config(state="disabled")
+                        t = t.rsplit(llm.RESET, 1)[1]
+                    if t:
+                        self._chat_insert(t, "a")
+                elif kind == "ctx":
+                    _, model, n, skind = ev
+                    if model == self.chat_var.get().strip():
+                        self.server_is_ollama = skind == "ollama"
+                        if self.server_is_ollama:
+                            # Ollama는 num_ctx만큼 메모리를 잡으므로 '자동'은 최대 32768로 제한
+                            self.detected_ctx = min(n or OLLAMA_AUTO_CAP, OLLAMA_AUTO_CAP)
+                            self.ctx_info.set(f"Ollama 서버 · 모델 최대 {n:,} 토큰 → '자동'이면 {self.detected_ctx:,} "
+                                              "(GPU 메모리가 넉넉하면 더 크게 입력)" if n else
+                                              f"Ollama 서버 → '자동'이면 {OLLAMA_AUTO_CAP:,}")
+                        else:
+                            self.detected_ctx = n
+                            self.ctx_info.set(f"서버에서 확인: {n:,} 토큰 ('자동'이면 이 값 사용)" if n else
+                                              "서버에서 확인하지 못함 → '자동'이면 32768. 실제 값을 알면 직접 입력하세요")
+                elif kind == "artifact":
+                    self._render_artifact(ev[1], ev[2], ev[3], ev[4])
+                    self._end_turn()
+                    self.status.set(f"{studio.KINDS[ev[1]][0]} 저장: {ev[2]}")
+                elif kind == "artifact_error":
+                    self._end_turn()
+                    self._chat_insert("\n⚠ 만들기 실패: " + ev[1] + "\n", "hint")
+                    self.status.set("오류: " + ev[1])
                 elif kind == "answer":
                     self._render_answer(ev[1], ev[2], ev[3])
-                    self.ask_btn.config(state="normal")
-                    self.ask_stop_btn.config(state="disabled")
-                    self.status.set("답변 완료" + (" (중지됨)" if self.stop_answer.is_set() else ""))
+                    self._end_turn()
+                    self.status.set(f"답변 완료 — 참고: {ev[4]}" + (" (중지됨)" if self.stop_answer.is_set() else ""))
                 elif kind == "answer_error":
-                    self.ask_btn.config(state="normal")
-                    self.ask_stop_btn.config(state="disabled")
+                    self._end_turn()
                     self._chat_insert("\n⚠ 오류: " + ev[1] + "\n", "hint")
                     self.status.set("오류: " + ev[1])
         except queue.Empty:

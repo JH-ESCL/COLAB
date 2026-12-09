@@ -68,11 +68,13 @@ class Retriever:
                 scores[i] += idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / self.avgdl))
         return scores
 
-    def search(self, query: str, k: int = 8, query_vec=None, allowed: set[str] | None = None) -> list[Hit]:
+    def search(self, query: str, k: int = 8, query_vec=None, allowed: set[str] | None = None,
+               per_file_cap: int | None = 4) -> list[Hit]:
         if not self.n:
             return []
         ok = (lambda i: self.rows[i]["rel"] in allowed) if allowed is not None else (lambda i: True)
-        kw = sorted(((s, i) for i, s in self.bm25(query).items() if ok(i)), reverse=True)[:50]
+        pool = max(50, k * 2)
+        kw = sorted(((s, i) for i, s in self.bm25(query).items() if ok(i)), reverse=True)[:pool]
         ranks = defaultdict(float)
         for r, (_, i) in enumerate(kw):
             ranks[i] += 1 / (60 + r)
@@ -80,14 +82,14 @@ class Retriever:
             q = np.asarray(query_vec, dtype=np.float32)
             q /= np.linalg.norm(q) + 1e-9
             sims = self.matrix @ q
-            order = [i for i in np.argsort(-sims)[:200] if ok(int(i))][:50]
+            order = [i for i in np.argsort(-sims)[:pool * 4] if ok(int(i))][:pool]
             for r, i in enumerate(order):
                 ranks[int(i)] += 1 / (60 + r)
         best = sorted(ranks.items(), key=lambda x: -x[1])
         hits, per_file = [], defaultdict(int)
         for i, sc in best:
             row = self.rows[i]
-            if per_file[row["rel"]] >= 4:  # 한 파일이 결과를 독차지하지 않게
+            if per_file_cap and per_file[row["rel"]] >= per_file_cap:  # 한 파일이 결과를 독차지하지 않게
                 continue
             per_file[row["rel"]] += 1
             hits.append(Hit(row["id"], row["rel"], row["name"], row["loc"], row["text"], row["src"], row["status"], sc))

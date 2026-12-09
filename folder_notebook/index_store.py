@@ -31,6 +31,7 @@ class Conn:
     chat_model: str = ""
     embed_model: str = ""
     vision_model: str = ""
+    context_tokens: int = 32768
 
 
 def app_home() -> Path:
@@ -185,7 +186,10 @@ class Notebook:
             stats["updated"] += 1
         # 미디어 설명(비전 모델) → 임베딩 순서로 처리
         if conn.vision_model and not stop.is_set():
-            self.describe_media(conn, progress, stop)
+            try:
+                self.describe_media(conn, progress, stop)
+            except llm.LLMError as e:
+                stats["errors"].append(str(e)[:200])
         if conn.embed_model and not stop.is_set():
             try:
                 self.embed_pending(conn, progress, stop)
@@ -244,8 +248,11 @@ class Notebook:
                                 "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(b).decode()}})
             try:
                 cap = llm.strip_think(llm.chat(conn.base_url, conn.api_key, conn.vision_model,
-                                               [{"role": "user", "content": content}], stream=False, timeout=300))
-            except llm.LLMError:
+                                               [{"role": "user", "content": content}], stream=False, timeout=600,
+                                               num_ctx=min(conn.context_tokens, 16384)))
+            except llm.LLMError as e:
+                if i == 1 or "image" in str(e).lower() or "vision" in str(e).lower() or "multimodal" in str(e).lower():
+                    raise llm.LLMError(f"비전 모델이 이미지를 처리하지 못했습니다(이미지는 메모로 대신): {e}") from e
                 continue
             if cap:
                 with self.lock:

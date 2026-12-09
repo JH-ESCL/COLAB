@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def conn(self, **kw):
-        c = Conn(self.url, "test-key", "qwen3:8b", "", "")
+        c = Conn(self.url, "test-key", "qwen36-35b-a3b", "", "")
         for k, v in kw.items():
             setattr(c, k, v)
         return c
@@ -127,7 +127,7 @@ class TestIndex(Base):
         self.assertIsNone(self.nb.file("계약서_A사_최종.pdf")["memo"])
 
     def test_embeddings_and_vision(self):
-        st = self.nb.scan(self.conn(embed_model="bge-m3", vision_model="qwen2.5vl:7b"))
+        st = self.nb.scan(self.conn(embed_model="bge-m3", vision_model="gemma4-31b-it"))
         self.assertEqual(st["errors"], [])
         rows = self.nb.chunks()
         self.assertTrue(all(r["emb"] is not None for r in rows))
@@ -163,7 +163,7 @@ class TestAnswer(Base):
         self.assertIn("[1] 출처: 회의록.txt", msgs[-1]["content"])
         self.assertEqual(msgs[2]["content"], "이전 답 ")
         toks = []
-        out = llm.chat(self.url, "test-key", "qwen3:8b", msgs, on_token=toks.append)
+        out = llm.chat(self.url, "test-key", "qwen36-35b-a3b", msgs, on_token=toks.append)
         clean = llm.strip_think(out)
         self.assertNotIn("<think>", clean)
         self.assertEqual(answer.cited_numbers(clean, len(hits)), [1])
@@ -193,3 +193,106 @@ class TestAnswer(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBigContext(Base):
+    def test_full_when_fits(self):
+        self.nb.scan(self.conn())
+        r = Retriever(self.nb.chunks())
+        hits, mode = answer.build_context(r, "예산", answer.context_budget(32768))
+        self.assertEqual(mode, "전체")
+        self.assertEqual({h.rel for h in hits}, {row["rel"] for row in r.rows})  # 모든 파일이 들어감
+        hits, mode = answer.build_context(r, "3분기 예산", 400)
+        self.assertEqual(mode, "관련")
+        self.assertLessEqual(sum(len(h.text) + 40 for h in hits), 400)
+        self.assertIn("회의록.txt", {h.rel for h in hits})
+
+    def test_budget_scales(self):
+        self.assertGreater(answer.context_budget(131072), 150000)
+        self.assertLess(answer.context_budget(8192), 5000)
+
+    def test_context_detection_and_overflow_retry(self):
+        self.assertEqual(llm.detect_context_length(self.url, "test-key", "qwen36-35b-a3b"), 131072)
+        self.assertIsNone(llm.detect_context_length(self.url, "test-key", "gemma4-31b-it"))
+        mock_server.Handler.max_chars = 500
+        try:
+            with self.assertRaises(llm.ContextTooLong):
+                llm.chat(self.url, "test-key", "m", [{"role": "user", "content": "가" * 600}])
+        finally:
+            mock_server.Handler.max_chars = 10 ** 9
+
+    def test_citation_formats(self):
+        self.assertEqual(answer.normalize_citations("가 [1, 3] 나 [2-4] 다 [5]"), "가 [1][3] 나 [2][3][4] 다 [5]")
+        self.assertEqual(answer.cited_numbers("[120] [3]", 200), [120, 3])
+
+
+class TestStudio(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ["FOLDER_NOTEBOOK_OUTPUT"] = str(self.tmp / "out")
+
+    def test_detect_request(self):
+        import studio
+        cases = {
+            "이 문서들 마인드맵으로 만들어줘": "mindmap", "예산 내용을 슬라이드로 만들어줘": "slides",
+            "보안 정책 인포그래픽 만들어 주세요": "infographic", "보고서 작성해줘": "report",
+            "발표자료로 정리해줘": "slides", "PPT로 만들어줘": "slides",
+            "보고서에 뭐라고 써 있어?": None, "슬라이드 3에 무슨 내용 있어?": None, "3분기 예산 얼마야?": None,
+        }
+        for text, kind in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(studio.detect_request(text), kind)
+        self.assertEqual(studio.topic_of("이 문서들 마인드맵으로 만들어줘"), "")
+        self.assertEqual(studio.topic_of("보안 정책을 슬라이드로 만들어줘"), "보안 정책")
+
+    def test_generate_all_kinds(self):
+        import studio
+        self.nb.scan(self.conn())
+        r = Retriever(self.nb.chunks())
+        hits = studio.gather_context(r, "", None, budget=20000)
+        self.assertEqual(len({h.rel for h in hits}), len({row["rel"] for row in r.rows}))  # 파일마다 고르게
+        for kind in studio.KINDS:
+            with self.subTest(kind=kind):
+                path, data = studio.generate(kind, self.conn(), hits, "")
+                self.assertTrue(path.exists() and path.stat().st_size > 1000)
+                if kind == "mindmap":
+                    h = path.read_text(encoding="utf-8")
+                    self.assertEqual(h.count('class="node"'), 9)
+                    self.assertIn("USB 사용 금지", h)
+                    self.assertNotIn("http", h.split("<body>")[1].split("출처")[0].replace("http://www.w3.org/2000/svg", ""))
+                elif kind == "infographic":
+                    h = path.read_text(encoding="utf-8")
+                    self.assertIn("1억 2천만 원", h)
+                    self.assertIn("<svg", h)
+                elif kind == "report":
+                    import docx
+                    d = docx.Document(str(path))
+                    heads = [p.text for p in d.paragraphs if p.style.name.startswith("Heading")]
+                    self.assertIn("1. 예산", heads)
+                    self.assertIn("출처", heads)
+                    self.assertEqual(len(d.tables), 2)  # 요약 상자 + 매출 표
+                else:
+                    from pptx import Presentation
+                    prs = Presentation(str(path))
+                    self.assertEqual(len(prs.slides), 1 + 3 + 1)  # 표지 + 3장 + 출처
+                    self.assertTrue(prs.slides[1].notes_slide.notes_text_frame.text.startswith("개요입니다."))
+
+    def test_broken_json_retry(self):
+        import studio
+        self.nb.scan(self.conn())
+        hits = studio.gather_context(Retriever(self.nb.chunks()), "예산", None, budget=5000)
+        mock_server.Handler.broken_once = {"mindmap"}
+        try:
+            path, data = studio.generate("mindmap", self.conn(), hits, "예산")
+        finally:
+            mock_server.Handler.broken_once = set()
+        self.assertEqual(data["title"], "폴더 문서 요약")
+
+    def test_normalize_bad_shapes(self):
+        import studio
+        d = studio.normalize("infographic", {"title": "x", "stats": "없음", "chart": {"labels": ["a"], "values": ["n/a"]},
+                                             "sections": [{"heading": "h", "points": ["p"], "sources": [99, "1"]}]}, 3)
+        self.assertIsNone(d["chart"])
+        self.assertEqual(d["sections"][0]["sources"], [1])
+        m = studio.normalize("mindmap", {"title": "t", "children": ["문자열 가지", {"name": "이름 키"}]}, 2)
+        self.assertEqual([c["title"] for c in m["children"]], ["문자열 가지", "이름 키"])

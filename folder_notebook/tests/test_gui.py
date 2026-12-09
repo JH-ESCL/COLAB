@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE))
 TMP = Path(tempfile.mkdtemp())
 os.environ["FOLDER_NOTEBOOK_HOME"] = str(TMP / "home")
 os.environ["FOLDER_NOTEBOOK_CONFIG"] = str(TMP / "cfg.json")
+os.environ["FOLDER_NOTEBOOK_OUTPUT"] = str(TMP / "out")
 
 import app as appmod  # noqa: E402
 import make_corpus  # noqa: E402
@@ -72,9 +73,17 @@ class TestGUI(unittest.TestCase):
         a = self.app
         self.login()
         self.assertTrue(self.pump(lambda: str(a.start_btn.cget("state")) == "normal"))
-        self.assertEqual((a.chat_var.get(), a.embed_var.get(), a.vision_var.get()), ("qwen3:8b", "bge-m3", "qwen2.5vl:7b"))
+        # Gemma는 이미지도 이해 → 비전 = 대화 모델과 같음
+        self.assertEqual((a.chat_var.get(), a.embed_var.get(), a.vision_var.get()),
+                         ("gemma4-31b-it", "bge-m3", appmod.SAME))
+        self.assertTrue(self.pump(lambda: "확인하지 못함" in a.ctx_info.get()))
+        a.chat_var.set("qwen36-35b-a3b")
+        a._detect_ctx()
+        self.assertTrue(self.pump(lambda: "131,072" in a.ctx_info.get()))
+        a.vision_var.set(appmod.SAME)
         shot("1_login.png", self.root)
         a.start()
+        self.assertEqual((a.conn.context_tokens, a.conn.vision_model), (131072, "qwen36-35b-a3b"))
         a.open_folder(str(self.folder))
         self.assertTrue(self.pump(lambda: a.retriever is not None and "색인 완료" in a.status.get(), 60), a.status.get())
         self.assertIn("의미+키워드", a.status.get())
@@ -117,7 +126,7 @@ class TestGUI(unittest.TestCase):
         a.input.insert("1.0", "3분기 총 예산은 얼마로 확정됐어?")
         a.ask()
         self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and len(a.history) == 2, 20))
-        self.assertEqual(a.answer_hits[0].rel, "회의록.txt")
+        self.assertIn("회의록.txt", {h.rel for h in a.answer_hits})  # 전체 모드: 모든 문서가 자료로 들어감
         chat = a.chat.get("1.0", "end")
         self.assertIn("만료돼?\n", chat)  # 질문과 답변이 다른 줄
         self.assertNotIn("<think>", chat)
@@ -139,6 +148,52 @@ class TestGUI(unittest.TestCase):
         a.ask()
         self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and len(a.history) == 3, 20))
         self.assertTrue(all(h.rel != "회의록.txt" for h in a.answer_hits))
+        a._toggle("회의록.txt")
+
+        # NotebookLM처럼: 폴더가 작으면 문서 전체를 한 번에 본다
+        self.assertIn("문서 전체(14개 파일)", a.status.get())  # 회의록.txt 해제 상태로 답한 직후
+
+        # 여는 태그 없이 </think>만 오는 Qwen 출력 + [1, 2] 형식 출처
+        a.input.insert("1.0", "생각태그 테스트")
+        a.ask()
+        self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and len(a.history) == 4, 20))
+        chat = a.chat.get("1.0", "end")
+        self.assertNotIn("질문을 분석하는 중", chat)
+        self.assertIn("태그 처리 확인 답변입니다 [1][2].", chat)
+
+        # 서버 컨텍스트가 실제로는 작을 때: 줄여서 재시도
+        mock_server.Handler.max_chars = 1800
+        try:
+            a.input.insert("1.0", "3분기 총 예산은 얼마로 확정됐어?")
+            a.ask()
+            self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and len(a.history) == 5, 20))
+            self.assertIn("관련 조각", a.status.get())
+        finally:
+            mock_server.Handler.max_chars = 10 ** 9
+
+        # 대화로 만들기 요청 → 마인드맵
+        a.input.insert("1.0", "이 문서들 마인드맵으로 만들어줘")
+        a.ask()
+        self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and getattr(a, "last_artifact", None), 20))
+        self.assertEqual(a.last_artifact.suffix, ".html")
+        self.assertIn("마인드맵을(를) 만들었습니다", a.chat.get("1.0", "end"))
+        self.assertEqual(len(a.history), 5)  # 만들기는 질문 기록에 넣지 않음
+
+        # 버튼 → 대화상자 → 슬라이드
+        a.studio_dialog("slides")
+        if os.environ.get("SCREENSHOT_DIR"):
+            a.studio_window.geometry("+420+240")
+            self.pump(lambda: False, 0.4)
+            subprocess.run(["import", "-window", "root", "-crop", "1280x800+0+0",
+                            str(Path(os.environ["SCREENSHOT_DIR"]) / "4_studio.png")], check=True)
+        a.studio_go()
+        self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and a.last_artifact.suffix == ".pptx", 20))
+        for kind in ("infographic", "report"):
+            a.generate_artifact(kind, "")
+            ext = ".html" if kind == "infographic" else ".docx"
+            self.assertTrue(self.pump(lambda: str(a.ask_btn.cget("state")) == "normal" and a.last_artifact.suffix == ext, 20))
+        self.assertEqual(len(list((TMP / "out").iterdir())), 4)
+        shot("5_studio_result.png", self.root)
 
 
 if __name__ == "__main__":
