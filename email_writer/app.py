@@ -17,6 +17,7 @@ from tkinter.scrolledtext import ScrolledText
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_client import LLMError, chat, list_models  # noqa: E402
 from prompt import LANGUAGES, TONES, build_messages, split_subject  # noqa: E402
+import theme  # noqa: E402
 
 CONFIG_PATH = Path(os.environ.get("EMAIL_WRITER_CONFIG", Path.home() / ".email_writer.json"))
 
@@ -76,112 +77,123 @@ class EmailWriterApp:
 
     # ---------- UI ----------
     def _setup_style(self):
-        style = ttk.Style(self.root)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        style.configure("Title.TLabel", font=("TkDefaultFont", 13, "bold"))
-        style.configure("Accent.TButton", font=("TkDefaultFont", 11, "bold"), padding=(14, 6))
-        style.configure("Status.TLabel", foreground="#555")
+        self.fonts = theme.apply(self.root)
 
     def _build(self):
-        pad = {"padx": 6, "pady": 4}
-        outer = ttk.Frame(self.root, padding=10)
+        F = theme.FONTS
+        pad = {"padx": 6, "pady": 5}
+
+        # --- 상단 바 ---
+        bar = ttk.Frame(self.root, style="Bar.TFrame", padding=(18, 12))
+        bar.pack(fill="x")
+        ttk.Label(bar, text="✉  메일 다듬기", style="Brand.TLabel").pack(side="left")
+        ttk.Label(bar, text="대충 적은 메모를 깔끔한 이메일로 — 로컬 LLM", style="Card.Muted.TLabel").pack(
+            side="left", padx=12)
+        ttk.Label(bar, text=f"제작: {AUTHOR}", style="Card.Muted.TLabel").pack(side="right")
+        ttk.Separator(self.root).pack(fill="x")
+
+        outer = ttk.Frame(self.root, padding=(14, 12, 14, 10))
         outer.pack(fill="both", expand=True)
 
         # --- 연결 설정 ---
-        conn = ttk.LabelFrame(outer, text=" LLM 연결 설정 ", padding=8)
+        conn = theme.card(outer, padding=(16, 12))
         conn.pack(fill="x")
         conn.columnconfigure(1, weight=3)
         conn.columnconfigure(3, weight=2)
+        ttk.Label(conn, text="LLM 연결", style="Card.Head.TLabel").grid(row=0, column=0, columnspan=5, sticky="w",
+                                                                     pady=(0, 4))
 
-        ttk.Label(conn, text="서버 주소").grid(row=0, column=0, sticky="w", **pad)
+        ttk.Label(conn, text="서버 주소", style="Card.Field.TLabel").grid(row=1, column=0, sticky="w", **pad)
         self.url_var = tk.StringVar(value=self.cfg["base_url"])
-        ttk.Entry(conn, textvariable=self.url_var).grid(row=0, column=1, sticky="ew", **pad)
+        ttk.Entry(conn, textvariable=self.url_var).grid(row=1, column=1, sticky="ew", **pad)
 
-        ttk.Label(conn, text="API Key").grid(row=0, column=2, sticky="w", **pad)
+        ttk.Label(conn, text="API Key", style="Card.Field.TLabel").grid(row=1, column=2, sticky="w", **pad)
         self.key_var = tk.StringVar(value=self.cfg["api_key"])
         self.key_entry = ttk.Entry(conn, textvariable=self.key_var, show="•")
-        self.key_entry.grid(row=0, column=3, sticky="ew", **pad)
+        self.key_entry.grid(row=1, column=3, sticky="ew", **pad)
         self.show_key = tk.BooleanVar(value=False)
-        ttk.Checkbutton(conn, text="보기", variable=self.show_key,
+        ttk.Checkbutton(conn, text="보기", variable=self.show_key, style="Card.TCheckbutton",
                         command=lambda: self.key_entry.config(show="" if self.show_key.get() else "•")
-                        ).grid(row=0, column=4, sticky="w")
+                        ).grid(row=1, column=4, sticky="w", padx=(6, 0))
 
-        ttk.Label(conn, text="모델").grid(row=1, column=0, sticky="w", **pad)
+        ttk.Label(conn, text="모델", style="Card.Field.TLabel").grid(row=2, column=0, sticky="w", **pad)
         self.model_var = tk.StringVar(value=self.cfg["model"])
         self.model_box = ttk.Combobox(conn, textvariable=self.model_var)
-        self.model_box.grid(row=1, column=1, sticky="ew", **pad)
+        self.model_box.grid(row=2, column=1, sticky="ew", **pad)
 
-        btns = ttk.Frame(conn)
-        btns.grid(row=1, column=2, columnspan=3, sticky="w", **pad)
-        ttk.Button(btns, text="모델 목록 불러오기", command=self.fetch_models).pack(side="left")
+        btns = ttk.Frame(conn, style="Plain.TFrame")
+        btns.grid(row=2, column=2, columnspan=3, sticky="w", **pad)
+        ttk.Button(btns, text="모델 목록 불러오기", style="Soft.TButton", command=self.fetch_models).pack(side="left")
         self.save_key_var = tk.BooleanVar(value=bool(self.cfg.get("save_key")))
-        ttk.Checkbutton(btns, text="API Key 저장", variable=self.save_key_var).pack(side="left", padx=10)
+        ttk.Checkbutton(btns, text="API Key 저장", variable=self.save_key_var, style="Card.TCheckbutton").pack(
+            side="left", padx=12)
 
         # --- 옵션 ---
-        opts = ttk.Frame(outer, padding=(0, 8, 0, 0))
+        opts = ttk.Frame(outer, padding=(2, 12, 0, 2))
         opts.pack(fill="x")
-        ttk.Label(opts, text="어조").pack(side="left")
         self.tone_var = tk.StringVar(value=self.cfg["tone"])
-        ttk.Combobox(opts, textvariable=self.tone_var, values=list(TONES), state="readonly",
-                     width=16).pack(side="left", padx=(4, 14))
-        ttk.Label(opts, text="언어").pack(side="left")
         self.lang_var = tk.StringVar(value=self.cfg["language"])
-        ttk.Combobox(opts, textvariable=self.lang_var, values=list(LANGUAGES), state="readonly",
-                     width=9).pack(side="left", padx=(4, 14))
-        ttk.Label(opts, text="받는 사람").pack(side="left")
         self.recipient_var = tk.StringVar()
-        ttk.Entry(opts, textvariable=self.recipient_var, width=18).pack(side="left", padx=(4, 14))
-        ttk.Label(opts, text="보내는 사람").pack(side="left")
         self.sender_var = tk.StringVar(value=self.cfg["sender"])
-        ttk.Entry(opts, textvariable=self.sender_var, width=18).pack(side="left", padx=(4, 0))
+        for label, widget in (
+            ("어조", ttk.Combobox(opts, textvariable=self.tone_var, values=list(TONES), state="readonly", width=16)),
+            ("언어", ttk.Combobox(opts, textvariable=self.lang_var, values=list(LANGUAGES), state="readonly", width=9)),
+            ("받는 사람", ttk.Entry(opts, textvariable=self.recipient_var, width=18)),
+            ("보내는 사람", ttk.Entry(opts, textvariable=self.sender_var, width=18)),
+        ):
+            ttk.Label(opts, text=label, style="Field.TLabel").pack(side="left")
+            widget.pack(side="left", padx=(6, 18))
+            widget.lift()
+
+        # --- 하단 상태줄 (먼저 배치해서 창이 작아도 보이게) ---
+        self.status_var = tk.StringVar(value="준비됨 — 서버 주소/키/모델을 입력하고 메모를 적어주세요.")
+        bottom = ttk.Frame(outer)
+        bottom.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Label(bottom, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
         # --- 입력/출력 ---
         panes = ttk.PanedWindow(outer, orient="horizontal")
         panes.pack(fill="both", expand=True, pady=(10, 0))
 
-        left = ttk.Frame(panes)
-        ttk.Label(left, text="대충 적은 내용", style="Title.TLabel").pack(anchor="w")
-        self.input_text = ScrolledText(left, height=8, wrap="word", font=("TkDefaultFont", 11), undo=True,
-                                       relief="solid", borderwidth=1)
-        self.input_text.pack(fill="both", expand=True, pady=(4, 4))
-        ttk.Label(left, text="추가 요청 (선택, 예: 3문단 이내, 일정 재확인 강조)").pack(anchor="w")
+        left = theme.card(panes, padding=16)
+        ttk.Label(left, text="대충 적은 내용", style="Card.Head.TLabel").pack(anchor="w")
+        ttk.Label(left, text="생각나는 대로 적으세요. 순서·맞춤법은 신경 쓰지 않아도 됩니다.",
+                  style="Card.Muted.TLabel").pack(anchor="w", pady=(2, 0))
+        self.input_text = ScrolledText(left, height=8, wrap="word", undo=True)
+        theme.style_text(self.input_text, pad=(14, 12))
+        self.input_text.pack(fill="both", expand=True, pady=(10, 10))
+        ttk.Label(left, text="추가 요청 (선택, 예: 3문단 이내, 일정 재확인 강조)", style="Card.Muted.TLabel").pack(anchor="w")
         self.extra_var = tk.StringVar()
-        ttk.Entry(left, textvariable=self.extra_var).pack(fill="x", pady=(2, 6))
-        lbtns = ttk.Frame(left)
+        ttk.Entry(left, textvariable=self.extra_var).pack(fill="x", pady=(4, 12))
+        lbtns = ttk.Frame(left, style="Plain.TFrame")
         lbtns.pack(fill="x")
         self.gen_btn = ttk.Button(lbtns, text="✉  이메일 생성  (Ctrl+Enter)", style="Accent.TButton",
                                   command=self.generate)
         self.gen_btn.pack(side="left")
         self.stop_btn = ttk.Button(lbtns, text="중지", command=self.stop, state="disabled")
-        self.stop_btn.pack(side="left", padx=6)
-        ttk.Button(lbtns, text="입력 지우기",
+        self.stop_btn.pack(side="left", padx=8)
+        ttk.Button(lbtns, text="입력 지우기", style="Ghost.TButton",
                    command=lambda: self.input_text.delete("1.0", "end")).pack(side="right")
         panes.add(left, weight=1)
 
-        right = ttk.Frame(panes)
-        ttk.Label(right, text="완성된 이메일", style="Title.TLabel").pack(anchor="w")
-        subj = ttk.Frame(right)
-        subj.pack(fill="x", pady=(4, 4))
-        ttk.Label(subj, text="제목").pack(side="left")
+        right = theme.card(panes, padding=16)
+        ttk.Label(right, text="완성된 이메일", style="Card.Head.TLabel").pack(anchor="w")
+        ttk.Label(right, text="결과를 바로 고쳐 쓸 수 있습니다.", style="Card.Muted.TLabel").pack(anchor="w", pady=(2, 0))
+        subj = ttk.Frame(right, style="Plain.TFrame")
+        subj.pack(fill="x", pady=(10, 8))
+        ttk.Label(subj, text="제목", style="Card.Field.TLabel").pack(side="left")
         self.subject_var = tk.StringVar()
-        ttk.Entry(subj, textvariable=self.subject_var, font=("TkDefaultFont", 11)).pack(
-            side="left", fill="x", expand=True, padx=(6, 0))
-        self.output_text = ScrolledText(right, height=8, wrap="word", font=("TkDefaultFont", 11), undo=True,
-                                        relief="solid", borderwidth=1)
+        ttk.Entry(subj, textvariable=self.subject_var, font=F["text_b"]).pack(
+            side="left", fill="x", expand=True, padx=(10, 0))
+        self.output_text = ScrolledText(right, height=8, wrap="word", undo=True)
+        theme.style_text(self.output_text, subtle=True, pad=(16, 14))
         self.output_text.pack(fill="both", expand=True)
-        rbtns = ttk.Frame(right)
-        rbtns.pack(fill="x", pady=(6, 0))
-        ttk.Button(rbtns, text="전체 복사", command=self.copy_all).pack(side="left")
-        ttk.Button(rbtns, text="본문만 복사", command=self.copy_body).pack(side="left", padx=6)
+        rbtns = ttk.Frame(right, style="Plain.TFrame")
+        rbtns.pack(fill="x", pady=(12, 0))
+        ttk.Button(rbtns, text="전체 복사", style="Soft.TButton", command=self.copy_all).pack(side="left")
+        ttk.Button(rbtns, text="본문만 복사", command=self.copy_body).pack(side="left", padx=8)
         ttk.Button(rbtns, text="다시 생성", command=self.generate).pack(side="right")
         panes.add(right, weight=1)
-
-        self.status_var = tk.StringVar(value="준비됨 — 서버 주소/키/모델을 입력하고 메모를 적어주세요.")
-        bottom = ttk.Frame(outer)
-        bottom.pack(side="bottom", fill="x", pady=(8, 0), before=panes)
-        ttk.Label(bottom, text=f"제작: {AUTHOR}", style="Status.TLabel").pack(side="right")
-        ttk.Label(bottom, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
         self.root.bind_all("<Control-Return>", lambda e: (self.generate(), "break")[1])
 

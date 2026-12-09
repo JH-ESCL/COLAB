@@ -21,6 +21,7 @@ import answer  # noqa: E402
 import studio  # noqa: E402
 from studio import AUTHOR  # noqa: E402
 import icons  # noqa: E402
+import theme  # noqa: E402
 import llm_client as llm  # noqa: E402
 from index_store import STATUS_LABEL, Conn, Notebook, app_home  # noqa: E402
 from retriever import Retriever  # noqa: E402
@@ -68,6 +69,12 @@ def open_path(path: Path):
         messagebox.showerror("파일 열기", f"파일을 열 수 없습니다: {e}")
 
 
+def short_path(p, limit: int = 34) -> str:
+    """긴 폴더 경로는 가운데를 줄여서 보여 준다."""
+    s = str(Path(p))
+    return s if len(s) <= limit else s[: limit // 3] + "…" + s[-(limit - limit // 3 - 1):]
+
+
 def pick(models: list[str], keys: tuple[str, ...], exclude: tuple[str, ...] = ()) -> str:
     for m in models:
         low = m.lower()
@@ -106,19 +113,10 @@ class App:
 
     # ================================================================ 공통
     def _style(self):
-        style = ttk.Style(self.root)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        family = "Malgun Gothic" if os.name == "nt" else "TkDefaultFont"
-        self.font = (family, 10)
-        self.font_b = (family, 10, "bold")
-        self.font_big = (family, 15, "bold")
-        style.configure(".", font=self.font)
-        style.configure("Treeview", rowheight=22)
-        style.configure("Title.TLabel", font=self.font_big)
-        style.configure("Head.TLabel", font=self.font_b)
-        style.configure("Muted.TLabel", foreground="#6b7280")
-        style.configure("Accent.TButton", font=self.font_b, padding=(14, 6))
+        fonts = theme.apply(self.root)
+        self.font = fonts["body"]
+        self.font_b = fonts["body_b"]
+        self.font_big = fonts["h1"]
 
     def _bg(self, fn, *args):
         t = threading.Thread(target=fn, args=args, daemon=True)
@@ -137,34 +135,35 @@ class App:
 
     # ================================================================ 로그인(연결) 화면
     def _build_login(self):
-        f = ttk.Frame(self.root, padding=30)
-        box = ttk.Frame(f)
+        f = ttk.Frame(self.root, padding=24)
+        box = theme.card(f, padding=(36, 30))
         box.place(relx=0.5, rely=0.45, anchor="center")
-        ttk.Label(box, text="폴더 노트북", style="Title.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(box, text="폴더 노트북", style="Card.Title.TLabel", image=self.icons["folder"], compound="left"
+                  ).grid(row=0, column=0, columnspan=3, sticky="w")
         ttk.Label(box, text="사내 로컬 LLM 서버에 연결합니다. 문서는 PC 밖으로 나가지 않습니다.",
-                  style="Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 16))
-        pad = {"padx": 4, "pady": 5}
+                  style="Card.Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 16))
+        pad = {"padx": 6, "pady": 6}
 
-        ttk.Label(box, text="서버 주소").grid(row=2, column=0, sticky="w", **pad)
+        ttk.Label(box, text="서버 주소", style="Card.Field.TLabel").grid(row=2, column=0, sticky="w", **pad)
         self.url_var = tk.StringVar(value=self.cfg["base_url"])
         ttk.Entry(box, textvariable=self.url_var, width=46).grid(row=2, column=1, sticky="ew", **pad)
         ttk.Button(box, text="자동 찾기", command=self.discover).grid(row=2, column=2, sticky="ew", **pad)
 
-        ttk.Label(box, text="API Key").grid(row=3, column=0, sticky="w", **pad)
+        ttk.Label(box, text="API Key", style="Card.Field.TLabel").grid(row=3, column=0, sticky="w", **pad)
         self.key_var = tk.StringVar(value=self.cfg["api_key"])
         self.key_entry = ttk.Entry(box, textvariable=self.key_var, show="•", width=46)
         self.key_entry.grid(row=3, column=1, sticky="ew", **pad)
         self.show_key = tk.BooleanVar(value=False)
-        ttk.Checkbutton(box, text="보기", variable=self.show_key,
+        ttk.Checkbutton(box, style="Card.TCheckbutton", text="보기", variable=self.show_key,
                         command=lambda: self.key_entry.config(show="" if self.show_key.get() else "•")
                         ).grid(row=3, column=2, sticky="w", **pad)
 
-        self.connect_btn = ttk.Button(box, text="연결", style="Accent.TButton", command=self.connect)
+        self.connect_btn = ttk.Button(box, text="연결", style="Soft.TButton", command=self.connect)
         self.connect_btn.grid(row=4, column=1, sticky="w", **pad)
         self.save_key_var = tk.BooleanVar(value=bool(self.cfg.get("save_key")))
-        ttk.Checkbutton(box, text="API Key 저장", variable=self.save_key_var).grid(row=4, column=1, sticky="e", **pad)
+        ttk.Checkbutton(box, style="Card.TCheckbutton", text="API Key 저장", variable=self.save_key_var).grid(row=4, column=1, sticky="e", **pad)
 
-        ttk.Separator(box).grid(row=5, column=0, columnspan=3, sticky="ew", pady=12)
+        ttk.Separator(box).grid(row=5, column=0, columnspan=3, sticky="ew", pady=16)
         self.chat_var = tk.StringVar(value=self.cfg["chat_model"])
         self.embed_var = tk.StringVar(value=self.cfg["embed_model"] or NONE)
         self.vision_var = tk.StringVar(value=self.cfg["vision_model"] or NONE)
@@ -174,26 +173,26 @@ class App:
             ("임베딩 모델", self.embed_var, "선택: 의미 검색용 (예: bge-m3). 없으면 키워드 검색만"),
             ("비전 모델", self.vision_var, "선택: 이미지 설명용. Gemma처럼 이미지를 이해하는 모델은 '대화 모델과 같음'"),
         ], start=6):
-            ttk.Label(box, text=label).grid(row=r * 2, column=0, sticky="w", **pad)
+            ttk.Label(box, text=label, style="Card.Field.TLabel").grid(row=r * 2, column=0, sticky="w", **pad)
             cb = ttk.Combobox(box, textvariable=var, width=44)
             cb.grid(row=r * 2, column=1, sticky="ew", **pad)
-            ttk.Label(box, text=hint, style="Muted.TLabel").grid(row=r * 2 + 1, column=1, sticky="w", padx=4)
+            ttk.Label(box, text=hint, style="Card.Muted.TLabel").grid(row=r * 2 + 1, column=1, sticky="w", padx=4)
             self.model_boxes.append(cb)
 
-        ttk.Label(box, text="컨텍스트 길이").grid(row=18, column=0, sticky="w", **pad)
-        ctxrow = ttk.Frame(box)
+        ttk.Label(box, text="컨텍스트 길이", style="Card.Field.TLabel").grid(row=18, column=0, sticky="w", **pad)
+        ctxrow = ttk.Frame(box, style="Plain.TFrame")
         ctxrow.grid(row=18, column=1, sticky="ew", **pad)
         self.ctx_var = tk.StringVar(value=str(self.cfg.get("context", AUTO)))
         ttk.Combobox(ctxrow, textvariable=self.ctx_var, values=CTX_PRESETS, width=10).pack(side="left")
         self.ctx_info = tk.StringVar(value="토큰 단위. 클수록 한 번에 더 많은 문서를 봅니다(NotebookLM 방식)")
-        ttk.Label(ctxrow, textvariable=self.ctx_info, style="Muted.TLabel").pack(side="left", padx=8)
+        ttk.Label(ctxrow, textvariable=self.ctx_info, style="Card.Muted.TLabel").pack(side="left", padx=8)
         self.detected_ctx: int | None = None
         self.model_boxes[0].bind("<<ComboboxSelected>>", lambda e: self._detect_ctx())
 
         self.start_btn = ttk.Button(box, text="시작하기  →", style="Accent.TButton", command=self.start, state="disabled")
         self.start_btn.grid(row=19, column=1, sticky="e", pady=(16, 4))
         self.login_status = tk.StringVar(value="서버 주소와 API Key를 입력하고 [연결]을 누르세요. 주소를 모르면 [자동 찾기].")
-        ttk.Label(box, textvariable=self.login_status, style="Muted.TLabel", wraplength=560).grid(
+        ttk.Label(box, textvariable=self.login_status, style="Card.Muted.TLabel", wraplength=560).grid(
             row=20, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(f, text=f"제작: {AUTHOR}", style="Muted.TLabel").place(relx=1.0, rely=1.0, anchor="se")
         self.root.bind("<Return>", lambda e: self.connect() if self.login_frame.winfo_ismapped() else None)
@@ -272,8 +271,12 @@ class App:
         if self.main_frame is None:
             self.main_frame = self._build_main()
         self.main_frame.pack(fill="both", expand=True)
-        self.conn_label.set(f"● {self.conn.chat_model} ({self.conn.context_tokens:,} 토큰)  ·  임베딩: "
-                            f"{self.conn.embed_model or '없음(키워드 검색)'}  ·  비전: {self.conn.vision_model or '없음'}")
+        c = self.conn
+        badge = f"● {c.chat_model} · {c.context_tokens // 1024}K"
+        badge += f" · 임베딩 {c.embed_model}" if c.embed_model else " · 키워드 검색"
+        if c.vision_model and c.vision_model != c.chat_model:
+            badge += f" · 비전 {c.vision_model}"
+        self.conn_label.set(badge)
         if self.nb is None and self.cfg.get("last_folder") and Path(self.cfg["last_folder"]).is_dir():
             self.open_folder(self.cfg["last_folder"])
 
@@ -286,29 +289,35 @@ class App:
 
     # ================================================================ 메인 화면
     def _build_main(self):
-        f = ttk.Frame(self.root, padding=(8, 6))
-        bar = ttk.Frame(f)
+        f = ttk.Frame(self.root)
+        bar = ttk.Frame(f, style="Bar.TFrame", padding=(16, 10))
         bar.pack(fill="x")
-        ttk.Button(bar, text="폴더 열기", command=self.choose_folder).pack(side="left")
+        ttk.Label(bar, text=" 폴더 노트북", image=self.icons["folder"], compound="left",
+                  style="Brand.TLabel").pack(side="left")
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=14)
+        ttk.Button(bar, text="폴더 열기", style="Accent.TButton", command=self.choose_folder).pack(side="left")
         self.rescan_btn = ttk.Button(bar, text="다시 색인", command=self.rescan, state="disabled")
-        self.rescan_btn.pack(side="left", padx=4)
+        self.rescan_btn.pack(side="left", padx=(8, 0))
         self.stop_btn = ttk.Button(bar, text="중지", command=self.stop_index.set, state="disabled")
-        self.stop_btn.pack(side="left")
+        self.stop_btn.pack(side="left", padx=(6, 0))
         self.folder_label = tk.StringVar(value="폴더를 선택하세요")
-        ttk.Label(bar, textvariable=self.folder_label, style="Head.TLabel").pack(side="left", padx=12)
-        ttk.Button(bar, text="연결 설정", command=self.back_to_login).pack(side="right")
+        ttk.Label(bar, textvariable=self.folder_label, style="Card.Field.TLabel").pack(side="left", padx=14)
+        ttk.Button(bar, text="연결 설정", style="Ghost.TButton", command=self.back_to_login).pack(side="right")
         self.conn_label = tk.StringVar()
-        ttk.Label(bar, textvariable=self.conn_label, style="Muted.TLabel").pack(side="right", padx=10)
+        ttk.Label(bar, textvariable=self.conn_label, style="Badge.TLabel").pack(side="right", padx=10)
+        ttk.Separator(f).pack(fill="x")
 
-        prog = ttk.Frame(f)
-        prog.pack(fill="x", pady=(6, 4))
-        self.progress = ttk.Progressbar(prog, mode="determinate", length=220)
-        self.progress.pack(side="left")
+        body = ttk.Frame(f, padding=(12, 10, 12, 8))
+        body.pack(fill="both", expand=True)
+        prog = ttk.Frame(body)
+        prog.pack(side="bottom", fill="x", pady=(8, 0))
+        self.progress = ttk.Progressbar(prog, mode="determinate", length=200)
+        self.progress.pack(side="left", pady=2)
         self.status = tk.StringVar(value="")
-        ttk.Label(prog, text=f"제작: {AUTHOR}", style="Muted.TLabel").pack(side="right")
-        ttk.Label(prog, textvariable=self.status, style="Muted.TLabel").pack(side="left", padx=8)
+        ttk.Label(prog, text=f"제작: {AUTHOR}", style="Status.TLabel").pack(side="right")
+        ttk.Label(prog, textvariable=self.status, style="Status.TLabel").pack(side="left", padx=10)
 
-        panes = ttk.PanedWindow(f, orient="horizontal")
+        panes = ttk.PanedWindow(body, orient="horizontal")
         panes.pack(fill="both", expand=True)
         panes.add(self._build_sources(panes), weight=2)
         panes.add(self._build_chat(panes), weight=4)
@@ -326,10 +335,10 @@ class App:
 
     # ---------------------------------------------------------------- 왼쪽: 소스
     def _build_sources(self, parent):
-        f = ttk.Frame(parent, padding=(0, 0, 6, 0))
-        ttk.Label(f, text="소스", style="Head.TLabel").pack(anchor="w")
-        flt = ttk.Frame(f)
-        flt.pack(fill="x", pady=(4, 4))
+        f = theme.card(parent)
+        ttk.Label(f, text="소스", style="Card.Head.TLabel").pack(anchor="w")
+        flt = ttk.Frame(f, style="Plain.TFrame")
+        flt.pack(fill="x", pady=(8, 8))
         self.filter_var = tk.StringVar(value=FILTERS[0])
         cb = ttk.Combobox(flt, textvariable=self.filter_var, values=FILTERS, state="readonly", width=14)
         cb.pack(side="left")
@@ -339,7 +348,7 @@ class App:
         e.pack(side="left", fill="x", expand=True, padx=(4, 0))
         self.name_filter.trace_add("write", lambda *a: self.refresh_tree())
 
-        wrap = ttk.Frame(f)
+        wrap = ttk.Frame(f, style="Card.TFrame", padding=1)
         wrap.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(wrap, columns=("use", "state"), selectmode="browse")
         self.tree.heading("#0", text="파일")
@@ -352,24 +361,24 @@ class App:
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.tree.tag_configure("drm", foreground="#7c6f57")
-        self.tree.tag_configure("stale", foreground="#b45309")
-        self.tree.tag_configure("muted", foreground="#9ca3af")
+        self.tree.tag_configure("drm", foreground=theme.DRM)
+        self.tree.tag_configure("stale", foreground=theme.WARN)
+        self.tree.tag_configure("muted", foreground=theme.FAINT)
         self.tree.bind("<Double-1>", self._on_tree_double)
         self.tree.bind("<Button-1>", self._on_tree_click, add="+")
         self.tree.bind("<Button-3>", self._on_tree_menu)
         self.tree.bind("<Return>", lambda e: self._open_memo_selected())
 
-        btns = ttk.Frame(f)
-        btns.pack(fill="x", pady=(4, 0))
+        btns = ttk.Frame(f, style="Plain.TFrame")
+        btns.pack(fill="x", pady=(8, 0))
         ttk.Button(btns, text="모두 사용", command=lambda: self._set_all(True)).pack(side="left")
         ttk.Button(btns, text="모두 해제", command=lambda: self._set_all(False)).pack(side="left", padx=4)
-        ttk.Button(btns, text="메모", command=self._open_memo_selected).pack(side="right")
+        ttk.Button(btns, text="메모", style="Soft.TButton", command=self._open_memo_selected).pack(side="right")
         self.summary = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.summary, style="Muted.TLabel", wraplength=360).pack(anchor="w", pady=(4, 0))
+        ttk.Label(f, textvariable=self.summary, style="Card.Muted.TLabel", wraplength=320).pack(anchor="w", pady=(8, 0))
         ttk.Label(f, image=self.icons["drm"], compound="left",
                   text=" = DRM 파일. 더블클릭해서 내용 메모를 남기면 질문할 때 함께 검색됩니다.",
-                  style="Muted.TLabel", wraplength=360).pack(anchor="w")
+                  style="Card.Muted.TLabel", wraplength=320).pack(anchor="w", pady=(2, 0))
 
         self.menu = tk.Menu(self.root, tearoff=False)
         self.menu.add_command(label="메모 추가/편집", command=self._open_memo_selected)
@@ -500,7 +509,7 @@ class App:
         win.title(f"메모 — {r['name']}")
         win.transient(self.root)
         win.geometry("560x460")
-        body = ttk.Frame(win, padding=14)
+        body = ttk.Frame(win, padding=20)
         body.pack(fill="both", expand=True)
         icon, label, _ = self._file_state(r)
         head = ttk.Frame(body)
@@ -520,7 +529,8 @@ class App:
         if r["caption"]:
             ttk.Label(body, text="AI 이미지 설명: " + r["caption"], style="Muted.TLabel", wraplength=520,
                       justify="left").pack(anchor="w", pady=(6, 0))
-        txt = tk.Text(body, height=8, wrap="word", font=self.font, relief="solid", borderwidth=1, undo=True)
+        txt = tk.Text(body, height=8, wrap="word", undo=True)
+        theme.style_text(txt)
         txt.pack(fill="both", expand=True, pady=(8, 8))
         txt.insert("1.0", r["memo"] or "")
         txt.focus_set()
@@ -565,45 +575,48 @@ class App:
 
     # ---------------------------------------------------------------- 가운데: 대화
     def _build_chat(self, parent):
-        f = ttk.Frame(parent, padding=(6, 0))
-        top = ttk.Frame(f)
+        f = theme.card(parent)
+        top = ttk.Frame(f, style="Plain.TFrame")
         top.pack(fill="x")
-        ttk.Label(top, text="대화", style="Head.TLabel").pack(side="left")
-        ttk.Button(top, text="대화 지우기", command=self.clear_chat).pack(side="right")
-        bar = ttk.Frame(f)
-        bar.pack(fill="x", pady=(4, 0))
-        ttk.Label(bar, text="만들기", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+        ttk.Label(top, text="대화", style="Card.Head.TLabel").pack(side="left")
+        ttk.Button(top, text="대화 지우기", style="Ghost.TButton", command=self.clear_chat).pack(side="right")
+        bar = ttk.Frame(f, style="Plain.TFrame")
+        bar.pack(fill="x", pady=(8, 0))
+        ttk.Label(bar, text="만들기", style="Card.Muted.TLabel").pack(side="left", padx=(0, 8))
         self.studio_btns = []
         for kind in ("mindmap", "infographic", "report", "slides"):
-            b = ttk.Button(bar, text=studio.KINDS[kind][0], command=lambda k=kind: self.studio_dialog(k))
-            b.pack(side="left", padx=2)
+            b = ttk.Button(bar, text=studio.KINDS[kind][0], style="Soft.TButton",
+                           command=lambda k=kind: self.studio_dialog(k))
+            b.pack(side="left", padx=(0, 6))
             self.studio_btns.append(b)
-        self.chat = ScrolledText(f, wrap="word", font=(self.font[0], 11), relief="solid", borderwidth=1,
-                                 padx=10, pady=8, state="disabled", cursor="arrow")
-        self.chat.pack(fill="both", expand=True, pady=(4, 6))
-        self.chat.tag_configure("q", foreground="#1f2937", font=(self.font[0], 11, "bold"), spacing1=10)
-        self.chat.tag_configure("a", foreground="#111827", spacing1=4, lmargin1=4, lmargin2=4)
-        self.chat.tag_configure("cite", foreground="#1d4ed8", font=(self.font[0], 9, "bold"))
-        self.chat.tag_configure("src", foreground="#6b7280", font=(self.font[0], 9))
-        self.chat.tag_configure("srclink", foreground="#1d4ed8", font=(self.font[0], 9), underline=True)
-        self.chat.tag_configure("hint", foreground="#6b7280")
+        self.chat = ScrolledText(f, wrap="word", state="disabled", cursor="arrow")
+        theme.style_text(self.chat, subtle=True, pad=(16, 12))
+        self.chat.pack(fill="both", expand=True, pady=(10, 10))
+        F = theme.FONTS
+        self.chat.tag_configure("q", foreground=theme.ACCENT, font=F["text_b"], spacing1=16, spacing3=4)
+        self.chat.tag_configure("a", foreground=theme.TEXT, spacing1=4, spacing3=2, lmargin1=2, lmargin2=2)
+        self.chat.tag_configure("cite", foreground=theme.ACCENT, font=F["small_b"])
+        self.chat.tag_configure("src", foreground=theme.MUTED, font=F["small"], spacing1=4)
+        self.chat.tag_configure("srclink", foreground=theme.ACCENT, font=F["small"], underline=True)
+        self.chat.tag_configure("hint", foreground=theme.MUTED, spacing1=3)
         self._chat_insert("폴더를 열면 안의 문서를 읽어 색인합니다. 그다음 질문하면 문서 내용을 근거로 출처 번호와 함께 답합니다.\n"
                           "예) \"3분기 예산 얼마였지?\", \"A사 계약 언제 만료돼?\", \"이 폴더 문서들 요약해줘\"\n"
                           "자료 만들기: 위 [마인드맵][인포그래픽][보고서][슬라이드] 버튼, 또는 \"예산 내용을 슬라이드로 만들어줘\"처럼 요청\n", "hint")
-        inp = ttk.Frame(f)
+        inp = ttk.Frame(f, style="Plain.TFrame")
         inp.pack(fill="x")
-        self.input = tk.Text(inp, height=3, wrap="word", font=(self.font[0], 11), relief="solid", borderwidth=1)
+        self.input = tk.Text(inp, height=3, wrap="word")
+        theme.style_text(self.input, pad=(12, 10))
         self.input.pack(side="left", fill="x", expand=True)
-        col = ttk.Frame(inp)
-        col.pack(side="left", padx=(6, 0), fill="y")
+        col = ttk.Frame(inp, style="Plain.TFrame")
+        col.pack(side="left", padx=(8, 0), fill="y")
         self.ask_btn = ttk.Button(col, text="질문하기", style="Accent.TButton", command=self.ask)
         self.ask_btn.pack(fill="x")
         self.ask_stop_btn = ttk.Button(col, text="중지", command=self.stop_answer.set, state="disabled")
-        self.ask_stop_btn.pack(fill="x", pady=(4, 0))
+        self.ask_stop_btn.pack(fill="x", pady=(6, 0))
         self.input.bind("<Return>", lambda e: (self.ask(), "break")[1])
         self.input.bind("<Shift-Return>", lambda e: None)
         ttk.Label(f, text="Enter: 질문 · Shift+Enter: 줄바꿈 · 답변의 [번호]를 누르면 오른쪽에 원문이 표시됩니다.",
-                  style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
+                  style="Card.Muted.TLabel").pack(anchor="w", pady=(6, 0))
         return f
 
     def _chat_insert(self, text, *tags):
@@ -712,7 +725,7 @@ class App:
         win = tk.Toplevel(self.root)
         win.title(f"{name} 만들기")
         win.transient(self.root)
-        body = ttk.Frame(win, padding=16)
+        body = ttk.Frame(win, padding=20)
         body.pack(fill="both", expand=True)
         ttk.Label(body, text=f"{name} 만들기", style="Head.TLabel").pack(anchor="w")
         used = len(self.nb.files()) - len(self.unchecked)
@@ -847,22 +860,23 @@ class App:
 
     # ---------------------------------------------------------------- 오른쪽: 출처 보기
     def _build_viewer(self, parent):
-        f = ttk.Frame(parent, padding=(6, 0, 0, 0))
-        ttk.Label(f, text="출처 보기", style="Head.TLabel").pack(anchor="w")
-        self.src_list = tk.Listbox(f, height=8, font=(self.font[0], 9), activestyle="none", relief="solid", borderwidth=1)
-        self.src_list.pack(fill="x", pady=(4, 6))
+        f = theme.card(parent)
+        ttk.Label(f, text="출처 보기", style="Card.Head.TLabel").pack(anchor="w")
+        self.src_list = tk.Listbox(f, height=8)
+        theme.style_text(self.src_list, font=theme.FONTS["small"])
+        self.src_list.pack(fill="x", pady=(8, 10))
         self.src_list.bind("<<ListboxSelect>>", self._on_src_select)
         self.src_title = tk.StringVar(value="답변의 [번호]를 누르면 근거 원문이 여기에 표시됩니다.")
-        ttk.Label(f, textvariable=self.src_title, style="Head.TLabel", wraplength=300).pack(anchor="w")
-        self.viewer = ScrolledText(f, wrap="word", font=(self.font[0], 10), relief="solid", borderwidth=1,
-                                   padx=8, pady=6, state="disabled", background="#fbfbf8")
-        self.viewer.pack(fill="both", expand=True, pady=(4, 6))
-        self.viewer.tag_configure("loc", foreground="#6b7280", font=(self.font[0], 9, "bold"), spacing1=8)
-        b = ttk.Frame(f)
+        ttk.Label(f, textvariable=self.src_title, style="Card.Head.TLabel", wraplength=300).pack(anchor="w")
+        self.viewer = ScrolledText(f, wrap="word", state="disabled")
+        theme.style_text(self.viewer, subtle=True, font=theme.FONTS["body"], pad=(12, 10))
+        self.viewer.pack(fill="both", expand=True, pady=(6, 10))
+        self.viewer.tag_configure("loc", foreground=theme.ACCENT, font=theme.FONTS["small_b"], spacing1=10)
+        b = ttk.Frame(f, style="Plain.TFrame")
         b.pack(fill="x")
         self.view_rel = None
         ttk.Button(b, text="파일 열기", command=lambda: self.view_rel and open_path(self.nb.abspath(self.view_rel))).pack(side="left")
-        ttk.Button(b, text="메모", command=lambda: self.view_rel and self.open_memo(self.view_rel)).pack(side="left", padx=4)
+        ttk.Button(b, text="메모", command=lambda: self.view_rel and self.open_memo(self.view_rel)).pack(side="left", padx=6)
         return f
 
     def _fill_source_list(self, hits, cited):
@@ -927,7 +941,7 @@ class App:
         self.clear_chat()
         self.cfg["last_folder"] = str(Path(folder))
         save_config(self.cfg)
-        self.folder_label.set(str(Path(folder)))
+        self.folder_label.set(short_path(folder))
         self.refresh_tree()
         self.rescan()
 
