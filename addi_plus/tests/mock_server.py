@@ -1,0 +1,123 @@
+"""테스트용 가짜 LLM 서버 (회사 모델 이름 그대로): 모델 목록, 스트리밍 대화(<think> 포함), 도구 호출,
+비전 판별, OCR, 이미지 생성, 임베딩. vLLM처럼 /version 도 응답한다."""
+import base64
+import json
+import struct
+import threading
+import time
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODELS = ["BGE-M3", "Gemma-4-31B-IT", "GLM-OCR", "Multilingual-E5-Large", "Qwen36-35B-A3B", "Z-Image-Server"]
+LOG: list[dict] = []
+
+
+def png(w=64, h=64, rgb=(91, 76, 240)) -> bytes:
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def answer_for(model: str, messages: list) -> tuple[str, str]:
+    """(생각, 답변)"""
+    last = messages[-1]["content"]
+    has_img = isinstance(last, list) and any(p.get("type") == "image_url" for p in last)
+    text = last if isinstance(last, str) else " ".join(p.get("text", "") for p in last if p.get("type") == "text")
+    if "GLM-OCR" in model:
+        return "", "회의 안건: 예산 확정" if has_img else ""
+    if has_img:
+        if "Gemma" not in model:
+            return "", "[오류] 이 모델은 이미지를 못 봅니다"
+        return "", "빨간색 그림입니다."
+    if "1+1" in text:
+        return "간단한 덧셈", "2"
+    if "영어 프롬프트" in text:
+        return "", "A cute small robot mascot, soft studio lighting, 3D render"
+    if "메일" in text and messages[0]["role"] == "system":
+        return "", "제목: 회의 시간 변경 안내\n\n안녕하세요.\n다음 주 화요일 회의를 오후 2시로 변경합니다.\n감사합니다."
+    sys_ctx = " ".join(m["content"] for m in messages if isinstance(m.get("content"), str))
+    if "<첨부 파일" in sys_ctx and "요약" in text:
+        return "파일을 읽음", "첨부 파일 요약: **3분기 예산은 1억 2천만 원**입니다."
+    if "코드" in text:
+        return "코드 작성", "다음 코드입니다.\n\n```python\nprint('안녕')\n```\n\n| 항목 | 값 |\n|---|---|\n| a | 1 |"
+    if "느리게" in text:
+        return "", "천천히 " * 60
+    return "질문을 이해함", f"안녕하세요! '{text[:30]}'에 대한 답입니다."
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            return self._json({"data": [{"id": m, "max_model_len": 32768} for m in MODELS]})
+        if self.path == "/version":
+            return self._json({"version": "0.9.0"})
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}")
+        LOG.append({"path": self.path, "body": body})
+        if self.path == "/v1/embeddings":
+            inp = body["input"] if isinstance(body["input"], list) else [body["input"]]
+            return self._json({"data": [{"index": i, "embedding": [0.1] * 1024} for i, _ in enumerate(inp)]})
+        if self.path == "/v1/images/generations":
+            return self._json({"data": [{"b64_json": base64.b64encode(png()).decode()}]})
+        if self.path != "/v1/chat/completions":
+            return self._json({"error": "not found"}, 404)
+        model, msgs = body["model"], body["messages"]
+        if body.get("tools"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for d in ({"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "get_time", "arguments": ""}}]},
+                      {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}):
+                self.wfile.write(f"data: {json.dumps({'choices': [{'delta': d}]})}\n\n".encode())
+            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n')
+            return
+        think, ans = answer_for(model, msgs)
+        if not body.get("stream"):
+            return self._json({"choices": [{"message": {"content": ans}, "finish_reason": "stop"}]})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        pieces = (["<think>", think, "</think>"] if think else []) + [ans[i:i + 6] for i in range(0, len(ans), 6)]
+        slow = "천천히" in ans
+        try:
+            for p in pieces:
+                self.wfile.write(f"data: {json.dumps({'choices': [{'delta': {'content': p}}]}, ensure_ascii=False)}\n\n".encode())
+                self.wfile.flush()
+                time.sleep(0.05 if slow else 0.005)
+            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+def start(port=0):
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+if __name__ == "__main__":
+    import sys
+    s, u = start(int(sys.argv[1]) if len(sys.argv) > 1 else 8765)
+    print(u, flush=True)
+    while True:
+        time.sleep(3600)

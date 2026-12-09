@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>메일 작성</title>
+<meta name="addi-icon" content="✉️">
+<style>
+  :root { --bg: var(--addi-bg, #f7f7f5); --surface: var(--addi-surface, #fff); --subtle: var(--addi-subtle, #f0efec);
+    --border: var(--addi-border, #e3e1dc); --text: var(--addi-text, #1f1e1c); --muted: var(--addi-muted, #6b6861);
+    --accent: var(--addi-accent, #5b4cf0); --soft: var(--addi-accent-soft, #ecebfe); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14.5px/1.6 "Segoe UI", "Malgun Gothic", system-ui, sans-serif; }
+  .wrap { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1.15fr); gap: 18px; padding: 20px 24px; height: 100vh; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; min-height: 0; }
+  h1 { font-size: 19px; margin: 0 0 2px; } .sub { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  label { font-size: 13px; font-weight: 600; margin: 10px 0 4px; display: block; }
+  textarea, input, select { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; outline: none; }
+  textarea:focus, input:focus, select:focus { border-color: var(--accent); }
+  textarea { resize: none; flex: 1; min-height: 90px; }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; }
+  .seg { display: flex; background: var(--subtle); border-radius: 9px; padding: 3px; gap: 2px; }
+  .seg button { flex: 1; border: 0; background: none; padding: 5px 0; border-radius: 7px; cursor: pointer; color: var(--muted); font: inherit; font-size: 13px; }
+  .seg button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 8px 14px; cursor: pointer; font: inherit; }
+  .btn:hover { background: var(--subtle); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .bar { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  #out { flex: 1; overflow-y: auto; white-space: pre-wrap; padding: 4px 2px; min-height: 0; }
+  #out:empty::before { content: "왼쪽에 내용을 적고 ‘메일 쓰기’를 누르세요."; color: var(--muted); }
+  .subject { font-weight: 700; padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+  .subject:empty { display: none; }
+  .refine { display: flex; gap: 6px; margin-top: 10px; }
+  .refine input { flex: 1; }
+  .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .quick button { border: 1px solid var(--border); background: var(--bg); color: var(--muted); border-radius: 14px; padding: 3px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .quick button:hover { border-color: var(--accent); color: var(--accent); }
+  .status { color: var(--muted); font-size: 12.5px; margin-left: auto; align-self: center; }
+  @media (max-width: 820px) { .wrap { grid-template-columns: 1fr; height: auto; } textarea { min-height: 140px; } #out { min-height: 200px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>✉️ 메일 작성</h1>
+    <div class="sub">대충 적으면 사내 모델이 보낼 수 있는 메일로 다듬어 줍니다.</div>
+    <div class="seg" id="mode">
+      <button data-v="new" class="on">새 메일</button><button data-v="reply">답장</button><button data-v="polish">문장 다듬기</button>
+    </div>
+    <div id="orig-box" hidden>
+      <label>받은 메일</label>
+      <textarea id="orig" placeholder="답장할 메일 내용을 붙여 넣으세요" style="min-height:110px;flex:none;height:130px"></textarea>
+    </div>
+    <div class="row">
+      <div><label>받는 사람</label><input id="to" placeholder="예: 협력사 김 과장님"></div>
+      <div><label>말투</label>
+        <select id="tone"><option>정중하게</option><option>간결하게</option><option>친근하게</option><option>아주 공식적으로</option><option>영어로(비즈니스)</option></select></div>
+    </div>
+    <label id="draft-label">전할 내용 (메모처럼 적어도 됩니다)</label>
+    <textarea id="draft" placeholder="예: 다음 주 화요일 회의 2시로 변경, 자료는 금요일까지 부탁"></textarea>
+    <div class="bar">
+      <button class="btn primary" id="go">메일 쓰기</button>
+      <button class="btn" id="stop" hidden>멈추기</button>
+      <span class="status" id="status"></span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="subject" id="subject"></div>
+    <div id="out"></div>
+    <div class="quick" id="quick"></div>
+    <div class="refine">
+      <input id="ask" placeholder="고칠 점을 적으세요 (예: 더 짧게, 마감일 강조)">
+      <button class="btn" id="refine" disabled>고치기</button>
+    </div>
+    <div class="bar">
+      <button class="btn" id="copy-all" disabled>제목+본문 복사</button>
+      <button class="btn" id="copy-body" disabled>본문만 복사</button>
+      <button class="btn" id="save" disabled>파일로 저장</button>
+    </div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+let mode = "new", job = null, mail = { subject: "", body: "" }, history = [];
+const SYS = "당신은 한국 회사의 비즈니스 메일 작성 도우미입니다. 사용자가 준 사실만 사용하고 날짜·숫자·이름을 바꾸거나 지어내지 마세요. " +
+  "출력 형식은 반드시 첫 줄 '제목: …', 빈 줄, 그다음 본문입니다. 다른 설명은 쓰지 마세요.";
+
+for (const b of document.querySelectorAll("#mode button")) b.onclick = () => {
+  mode = b.dataset.v;
+  document.querySelectorAll("#mode button").forEach(x => x.classList.toggle("on", x === b));
+  $("#orig-box").hidden = mode !== "reply";
+  $("#draft-label").textContent = mode === "polish" ? "다듬을 문장" : mode === "reply" ? "답장에 담을 내용" : "전할 내용 (메모처럼 적어도 됩니다)";
+  $("#go").textContent = mode === "polish" ? "다듬기" : "메일 쓰기";
+};
+
+function request() {
+  const to = $("#to").value.trim(), tone = $("#tone").value, draft = $("#draft").value.trim();
+  if (mode === "polish") return `다음 문장을 ${tone} 비즈니스 메일 문장으로 다듬어 주세요. 의미는 그대로 두세요.${to ? " 받는 사람: " + to : ""}\n\n${draft}`;
+  if (mode === "reply") return `아래 받은 메일에 대한 답장을 ${tone} 써 주세요.${to ? " 받는 사람: " + to : ""}\n담을 내용: ${draft || "(받은 메일에 알맞게)"}\n\n[받은 메일]\n${$("#orig").value.trim()}`;
+  return `다음 내용으로 메일을 ${tone} 써 주세요.${to ? " 받는 사람: " + to : ""}\n\n${draft}`;
+}
+
+function parse(text) {
+  const m = text.match(/^\s*(?:\*\*)?제목\s*[:：]\s*(.+?)(?:\*\*)?\s*\n([\s\S]*)$/);
+  if (m) return { subject: m[1].trim(), body: m[2].replace(/^\s*\n/, "").trim() };
+  return { subject: "", body: text.trim() };
+}
+
+async function run(messages) {
+  if (job) return;
+  setBusy(true);
+  $("#out").textContent = ""; $("#subject").textContent = "";
+  try {
+    job = addi.chatStream({ system: SYS, messages, temperature: 0.4 }, (tok, full) => {
+      mail = parse(full); $("#subject").textContent = mail.subject; $("#out").textContent = mail.body;
+    });
+    const text = await job;
+    mail = parse(text);
+    $("#subject").textContent = mail.subject; $("#out").textContent = mail.body;
+    history = messages.concat([{ role: "assistant", content: text }]);
+    $("#status").textContent = "완료";
+  } catch (e) {
+    $("#status").textContent = "⚠ " + e.message;
+  }
+  job = null; setBusy(false);
+}
+function setBusy(on) {
+  $("#go").disabled = on; $("#refine").disabled = on || !history.length; $("#stop").hidden = !on;
+  for (const id of ["#copy-all", "#copy-body", "#save"]) $(id).disabled = on || !mail.body;
+  if (on) $("#status").textContent = "작성 중…";
+}
+$("#go").onclick = () => {
+  if (!$("#draft").value.trim() && !(mode === "reply" && $("#orig").value.trim())) { addi.toast("내용을 적어 주세요."); return; }
+  run([{ role: "user", content: request() }]);
+};
+$("#stop").onclick = () => job && job.stop();
+function refine(what) { if (history.length && what) run(history.concat([{ role: "user", content: `이 메일을 고쳐 주세요: ${what}. 같은 형식(제목: …, 빈 줄, 본문)으로만 답하세요.` }])); }
+$("#refine").onclick = () => { refine($("#ask").value.trim()); $("#ask").value = ""; };
+$("#ask").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) $("#refine").click(); };
+for (const q of ["더 짧게", "더 정중하게", "핵심을 맨 앞에", "목록으로 정리", "영어로 번역"])
+  $("#quick").append(Object.assign(document.createElement("button"), { textContent: q, onclick: () => refine(q) }));
+$("#copy-all").onclick = () => addi.copy((mail.subject ? `제목: ${mail.subject}\n\n` : "") + mail.body);
+$("#copy-body").onclick = () => addi.copy(mail.body);
+$("#save").onclick = () => addi.saveFile(`메일_${(mail.subject || "초안").replace(/[\\/:*?"<>|]/g, "").slice(0, 30)}.txt`,
+  (mail.subject ? `제목: ${mail.subject}\n\n` : "") + mail.body);
+addi.store.get("draft", "").then(v => { if (v && !$("#draft").value) $("#draft").value = v; });
+$("#draft").addEventListener("input", () => { clearTimeout(window._sv); window._sv = setTimeout(() => addi.store.set("draft", $("#draft").value), 600); });
+</script>
+</body>
+</html>

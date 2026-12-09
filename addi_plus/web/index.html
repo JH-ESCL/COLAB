@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADDi+</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" id="hlcss" href="/vendor/hl-light.css">
+<script>window.ADDI_TOKEN = "{{TOKEN}}";</script>
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
+<script src="/vendor/highlight.min.js"></script>
+</head>
+<body>
+<div id="shell">
+  <!-- 왼쪽 탭 레일 -->
+  <nav id="rail">
+    <div class="brand" title="ADDi+">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+        <defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#6d5efc"/><stop offset="1" stop-color="#2fb4ff"/></linearGradient></defs>
+        <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#bg1)"/>
+        <path d="M9 22 L14.5 9 h3 L23 22 h-3.2 l-1.2-3.1 h-5.2 L12.2 22 Z M14.4 16.4 h3.2 L16 12.1 Z" fill="#fff"/>
+        <path d="M24.5 6.2 v4.6 M22.2 8.5 h4.6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div id="tabs"></div>
+    <div class="rail-bottom">
+      <button class="rail-btn" id="btn-addapp" title="앱 추가">＋</button>
+      <button class="rail-btn" id="btn-theme" title="화면 모드"></button>
+      <button class="rail-btn" id="btn-settings" title="설정">⚙</button>
+    </div>
+  </nav>
+
+  <main id="views">
+    <!-- 대화 탭 -->
+    <section class="view" data-view="chat">
+      <aside class="side">
+        <button class="btn primary wide" id="btn-new">＋ 새 대화</button>
+        <input class="search" id="conv-search" placeholder="대화 검색">
+        <div id="conv-list"></div>
+        <div class="side-foot">
+          <span id="conn-dot" class="dot"></span><span id="conn-text">연결 확인 중…</span>
+        </div>
+      </aside>
+      <div class="chat">
+        <header class="chat-head">
+          <div class="chat-title" id="chat-title">새 대화</div>
+          <div class="spacer"></div>
+          <select id="model-pick" title="모델"></select>
+        </header>
+        <div id="scroll">
+          <div id="empty" class="empty">
+            <div class="hello">무엇을 도와드릴까요?</div>
+            <div class="hint">질문하거나, 파일·이미지를 끌어다 놓거나, “고양이 그림 그려줘”처럼 요청해 보세요.</div>
+            <div class="chips" id="chips"></div>
+          </div>
+          <div id="msgs"></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer" id="composer">
+            <div id="attach-list"></div>
+            <textarea id="input" rows="1" placeholder="ADDi+에게 물어보기  (Enter 보내기 · Shift+Enter 줄바꿈)"></textarea>
+            <div class="composer-bar">
+              <button class="icon-btn" id="btn-attach" title="파일 첨부">📎</button>
+              <input type="file" id="file-input" multiple hidden>
+              <span class="muted small" id="route-hint"></span>
+              <div class="spacer"></div>
+              <button class="send" id="btn-send" title="보내기">↑</button>
+              <button class="send stop" id="btn-stop" title="멈추기" hidden>■</button>
+            </div>
+          </div>
+          <div class="foot-note">AI 답변은 틀릴 수 있습니다. 중요한 내용은 확인하세요. · 제작: <b id="author">SJH</b></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 코딩 탭 -->
+    <section class="view" data-view="code">
+      <div class="placeholder">
+        <div class="ph-icon">🧑‍💻</div>
+        <h2>코딩</h2>
+        <p>작업 폴더를 열고 AI에게 코드 작성·수정·실행을 맡기는 탭입니다.</p>
+        <p class="muted">다음 업데이트에서 제공됩니다. 그동안 대화 탭에서 코드 질문을 할 수 있습니다.</p>
+      </div>
+    </section>
+
+    <div id="app-views"></div>
+  </main>
+</div>
+
+<!-- 설정 -->
+<div class="modal" id="settings" hidden>
+  <div class="dialog wide">
+    <header><h2>설정</h2><button class="icon-btn close" data-close>✕</button></header>
+    <div class="tabs-h">
+      <button class="th on" data-sec="conn">연결·모델</button>
+      <button class="th" data-sec="apps">앱 관리</button>
+      <button class="th" data-sec="about">정보</button>
+    </div>
+    <div class="sec" data-sec="conn">
+      <label>LLM 서버 주소</label>
+      <div class="row"><input id="s-url" placeholder="http://llm.add.ai"><button class="btn primary" id="s-connect">연결</button></div>
+      <label>API Key <span class="muted">(필요한 서버만)</span></label>
+      <input id="s-key" type="password" placeholder="비워 두면 키 없이 연결">
+      <label class="check"><input type="checkbox" id="s-savekey"> 이 PC에 API Key 저장</label>
+      <div id="s-status" class="status-box"></div>
+      <div id="s-roles"></div>
+      <label>컨텍스트 길이 <span class="muted">(0 = 서버 기본값)</span></label>
+      <input id="s-ctx" type="number" min="0" step="1024">
+      <div class="row end">
+        <button class="btn" id="s-probe">서버 진단</button>
+        <button class="btn" id="s-probe-full" title="OCR·그림 그리기까지 실제로 시험(시간이 걸림)">전체 진단</button>
+        <button class="btn primary" id="s-save">저장</button>
+      </div>
+      <div id="s-probe-out"></div>
+    </div>
+    <div class="sec" data-sec="apps" hidden>
+      <p class="muted">HTML 파일 하나로 된 앱을 탭으로 추가할 수 있습니다. 앱 안에서는 <code>addi.chat()</code>으로 사내 모델을 쓸 수 있습니다.</p>
+      <div id="app-list"></div>
+      <div class="row end"><button class="btn primary" id="s-addapp">＋ HTML 앱 추가</button></div>
+    </div>
+    <div class="sec" data-sec="about" hidden>
+      <div class="about">
+        <div class="about-name">ADDi+ <span id="ver"></span></div>
+        <div>사내 LLM 통합 도우미</div>
+        <div class="muted">제작: <b>SJH</b></div>
+        <div class="muted small" id="home-path"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 앱 추가 -->
+<div class="modal" id="addapp" hidden>
+  <div class="dialog">
+    <header><h2>HTML 앱 추가</h2><button class="icon-btn close" data-close>✕</button></header>
+    <div class="drop" id="app-drop">HTML 파일을 끌어다 놓거나 <u>클릭해서 선택</u></div>
+    <input type="file" id="app-file" accept=".html,.htm" hidden>
+    <label>이름</label><input id="app-name" maxlength="30">
+    <label>아이콘 <span class="muted">(이모지 하나)</span></label>
+    <div class="row"><input id="app-icon" maxlength="4" value="🧩" class="icon-in">
+      <div class="emoji-pick" id="emoji-pick"></div></div>
+    <div class="row end"><button class="btn" data-close>취소</button><button class="btn primary" id="app-save" disabled>추가</button></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

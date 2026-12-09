@@ -1,0 +1,67 @@
+name: Build ADDi+ exe
+
+on:
+  push:
+    paths:
+      - "addi_plus/**"
+      - ".github/workflows/build-addi-plus-exe.yml"
+  pull_request:
+    paths:
+      - "addi_plus/**"
+      - ".github/workflows/build-addi-plus-exe.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: addi_plus
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: API tests (fake LLM server)
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Build exe (Python + web UI bundled, runs without installing anything)
+        run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --hidden-import clr main.py
+
+      - name: Self-test the exe (server + UI files inside the bundle)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "smoke test did not exit" }
+          if ($p.ExitCode -ne 0) { throw "smoke test failed with code $($p.ExitCode)" }
+          Set-Content "$env:RUNNER_TEMP\hello.py" "import sys, json; open(sys.argv[1], 'w').write(json.dumps({'ok': True, 'py': sys.version}))"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "$env:RUNNER_TEMP\hello.py", "$env:RUNNER_TEMP\out.json" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "run-python did not exit" }
+          Get-Content "$env:RUNNER_TEMP\out.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ADDiPlus-windows
+          path: addi_plus/dist/ADDiPlus.exe
+
+      - name: Publish to release "addi-plus-latest"
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=addi-plus-latest
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "ADDi+ (latest build)" \
+              --notes "사내 LLM 통합 도우미 ADDi+의 Windows 실행 파일입니다. ADDiPlus.exe를 내려받아 실행하세요. 제작: SJH"
+          fi
+          gh release upload "$TAG" dist/ADDiPlus.exe -R "$GITHUB_REPOSITORY" --clobber
+          echo "Download: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ADDiPlus.exe"
