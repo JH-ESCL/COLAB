@@ -68,3 +68,6 @@ python -m unittest tests.test_core -v
 xvfb-run -a python -m unittest tests.test_gui -v
 ```
 실제 HWP 샘플로 확인하려면 `HWP_SAMPLE_DIR` 환경 변수에 .hwp 파일이 있는 폴더를 지정합니다.
+
+---
+제작: SJH

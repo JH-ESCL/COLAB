@@ -36,7 +36,7 @@ jobs:
         run: python -m unittest tests.test_gui -v
 
       - name: Build exe (all libraries bundled for offline use)
-        run: python -m PyInstaller --onefile --windowed --name FolderNotebook --collect-data docx --collect-data pptx app.py
+        run: python -m PyInstaller --onefile --windowed --name FolderNotebook --collect-data docx --collect-data pptx --version-file version_info.txt app.py
 
       - name: Self-test the exe (file readers + search inside the bundle)
         shell: pwsh

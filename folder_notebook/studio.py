@@ -17,6 +17,8 @@ import answer
 import llm_client as llm
 from retriever import Hit
 
+AUTHOR = "SJH"  # 제작자
+
 KINDS = {
     "mindmap": ("마인드맵", ".html"),
     "infographic": ("인포그래픽", ".html"),
@@ -534,6 +536,7 @@ def render_report(data: dict, labels: list[str], path: Path):
     from docx.shared import Pt, RGBColor
 
     doc = docx.Document()
+    doc.core_properties.author = AUTHOR
     st = doc.styles["Normal"]
     st.font.name = "맑은 고딕"
     st.font.size = Pt(10.5)
@@ -616,6 +619,7 @@ def render_slides(data: dict, labels: list[str], path: Path):
     NAVY, BLUE, GRAY, INK = RGBColor(0x1E, 0x3A, 0x8A), RGBColor(0x25, 0x63, 0xEB), RGBColor(0x6B, 0x72, 0x80), RGBColor(0x11, 0x18, 0x27)
     FONT = "맑은 고딕"
     prs = Presentation()
+    prs.core_properties.author = AUTHOR
     prs.slide_width, prs.slide_height = Emu(12192000), Emu(6858000)  # 16:9
     W, H = prs.slide_width, prs.slide_height
     blank = prs.slide_layouts[6]

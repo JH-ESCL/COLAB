@@ -19,6 +19,7 @@ from tkinter.scrolledtext import ScrolledText
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import answer  # noqa: E402
 import studio  # noqa: E402
+from studio import AUTHOR  # noqa: E402
 import icons  # noqa: E402
 import llm_client as llm  # noqa: E402
 from index_store import STATUS_LABEL, Conn, Notebook, app_home  # noqa: E402
@@ -92,7 +93,7 @@ class App:
         self.unchecked: set[str] = set()
         self.msg_no = 0
 
-        root.title("폴더 노트북 — 로컬 LLM 문서 도우미")
+        root.title(f"폴더 노트북 — 로컬 LLM 문서 도우미  ·  제작: {AUTHOR}")
         root.geometry("1280x800")
         root.minsize(1000, 620)
         self._style()
@@ -194,6 +195,7 @@ class App:
         self.login_status = tk.StringVar(value="서버 주소와 API Key를 입력하고 [연결]을 누르세요. 주소를 모르면 [자동 찾기].")
         ttk.Label(box, textvariable=self.login_status, style="Muted.TLabel", wraplength=560).grid(
             row=20, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Label(f, text=f"제작: {AUTHOR}", style="Muted.TLabel").place(relx=1.0, rely=1.0, anchor="se")
         self.root.bind("<Return>", lambda e: self.connect() if self.login_frame.winfo_ismapped() else None)
         return f
 
@@ -303,6 +305,7 @@ class App:
         self.progress = ttk.Progressbar(prog, mode="determinate", length=220)
         self.progress.pack(side="left")
         self.status = tk.StringVar(value="")
+        ttk.Label(prog, text=f"제작: {AUTHOR}", style="Muted.TLabel").pack(side="right")
         ttk.Label(prog, textvariable=self.status, style="Muted.TLabel").pack(side="left", padx=8)
 
         panes = ttk.PanedWindow(f, orient="horizontal")
