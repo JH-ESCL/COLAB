@@ -109,7 +109,8 @@ class TestPylibs(unittest.TestCase):
         import pylibs
         pylibs.run_install(self.home, {"bundled": True}, ["addi_hello"], links=str(self.wheels))
         env = {"path_add": "", "pythonpath": str(self.home / "pylibs")}
-        code, out = agent.run_shell(f'"{sys.executable}" -c "import addi_hello; print(addi_hello.hi())"',
+        call = "& " if os.name == "nt" else ""      # PowerShell은 따옴표로 묶은 실행 파일 앞에 & 필요
+        code, out = agent.run_shell(f'{call}"{sys.executable}" -c "import addi_hello; print(addi_hello.hi())"',
                                     self.home, 60, env, lambda: False)
         self.assertEqual(code, 0, out)
         self.assertIn("hello from addi_hello", out)
