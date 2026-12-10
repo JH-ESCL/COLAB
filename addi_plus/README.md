@@ -107,4 +107,5 @@ await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev
 - 테스트:
   - `python -m unittest discover -s tests`
   - 화면 점검: `python tests/ui_check.py`
+  - 가이드북 캡처: `python tests/guide_shots.py . docs/guide` (빨간 테두리·번호가 들어간 화면 34장)
 - 데이터 위치: `%LOCALAPPDATA%\ADDi+`
