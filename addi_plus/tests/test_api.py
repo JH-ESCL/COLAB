@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -267,7 +268,9 @@ class TestServer(Base):
 
     def test_11_bad_server_discovery_error(self):
         core = server.Core(Path(tempfile.mkdtemp()))
-        st = core.connect("http://127.0.0.1:9", "")
+        # 흔한 포트 자동 시도는 이 PC에 켜 둔 Ollama(11434) 등을 찾아 버리므로 막는다.
+        with mock.patch.object(server.Core, "_discover", staticmethod(lambda url, key: None)):
+            st = core.connect("http://127.0.0.1:9", "")
         self.assertFalse(st["connected"])
         self.assertTrue(st["error"])
 
