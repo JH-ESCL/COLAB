@@ -38,6 +38,7 @@ DEFAULTS = {
     "base_url": "http://llm.add.ai", "api_key": "", "save_key": False, "theme": "system",
     "roles": {"chat": "", "vision": "", "ocr": "", "image": "", "embed": ""}, "context": 0,
     "tool_mode": "", "code_mode": "ask", "recent_folders": [], "suggest": True, "share_dir": "",
+    "pip_index": "", "pip_links": "",
 }
 
 
@@ -58,7 +59,7 @@ class Config:
         return self.session_key
 
     def update(self, d: dict):
-        for k in ("base_url", "save_key", "theme", "context", "tool_mode", "code_mode", "recent_folders", "suggest", "share_dir"):
+        for k in ("base_url", "save_key", "theme", "context", "tool_mode", "code_mode", "recent_folders", "suggest", "share_dir", "pip_index", "pip_links"):
             if k in d:
                 self.data[k] = d[k]
         if "api_key" in d:

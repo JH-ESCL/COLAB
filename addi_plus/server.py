@@ -26,6 +26,7 @@ import loaders
 import mcp
 import mcp_catalog as CAT
 from plugins import Plugins
+import pylibs
 import roles as R
 from store import AUTHOR, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
 
@@ -67,6 +68,7 @@ class Core:
         self.last_ping = 0.0
         self.runs: dict[str, agent.Run] = {}
         self.py_env = agent.python_env(self.home)
+        self.pip_lock = threading.Lock()
         self.preview_key = secrets.token_urlsafe(12)
         self.execs: dict[str, bool] = {}
         self.mcp = mcp.Manager(self.home, self.py_env.get("path_add", ""))
@@ -983,6 +985,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("이미 끝난 작업입니다.")
             run.decide(b.get("call_id") or "", b.get("decision") or "no", (b.get("note") or "")[:500])
             return self.json({"ok": True})
+        if head == "pylibs":
+            return self._pylibs(method, seg[1:])
         if head == "mcp":
             return self._mcp(method, seg[1:])
         if head == "plugins":
@@ -1108,6 +1112,34 @@ class Handler(BaseHTTPRequestHandler):
         """앱이 쓰는데 이 PC에 연결(설정)되지 않은 MCP 서버."""
         have = set(self.core.mcp.all_servers())
         return [r for r in req if r not in have]
+
+    def _pylibs(self, method: str, seg: list):
+        """코딩 탭용 외부 파이썬 라이브러리: 목록 / 설치 / 제거 / 폴더 열기."""
+        core = self.core
+        info = lambda: {"items": pylibs.installed(core.home), "dir": str(pylibs.lib_dir(core.home)),  # noqa: E731
+                        "python": core.py_env.get("system", ""), "bundled": bool(core.py_env.get("bundled")),
+                        "index": core.cfg.data.get("pip_index", ""), "links": core.cfg.data.get("pip_links", "")}
+        if not seg and method == "GET":
+            return self.json(info())
+        if seg == ["install"] and method == "POST":
+            b = self.body()
+            cfg = {k: str(b[k]).strip() for k in ("index", "links") if k in b}
+            if cfg:
+                core.cfg.update({"pip_" + k: v for k, v in cfg.items()})
+            pkgs = b.get("packages")
+            pkgs = pkgs.split() if isinstance(pkgs, str) else [str(p) for p in (pkgs or [])]
+            with core.pip_lock:
+                code, log = pylibs.run_install(core.home, core.py_env, pkgs, core.cfg.data.get("pip_index", ""),
+                                               core.cfg.data.get("pip_links", ""))
+            return self.json({**info(), "ok": code == 0, "log": log[-8000:]})
+        if seg == ["open"] and method == "POST":
+            open_in_explorer(pylibs.lib_dir(core.home))
+            return self.json({"ok": True})
+        if len(seg) == 1 and method == "DELETE":
+            if not pylibs.remove(core.home, unquote(seg[0])):
+                return self.err("설치되지 않은 라이브러리입니다.", 404)
+            return self.json(info())
+        return self.err("없는 주소", 404)
 
     def _mcp(self, method: str, seg: list):
         core, m = self.core, self.core.mcp
@@ -1311,7 +1343,7 @@ class Handler(BaseHTTPRequestHandler):
             t0 = time.time()
             try:
                 code, out = agent.run_shell(cmd, root, max(5, min(int(b.get("timeout") or 300), 1800)),
-                                            core.py_env.get("path_add", ""), lambda: core.execs.get(eid, False))
+                                            core.py_env, lambda: core.execs.get(eid, False))
             finally:
                 core.execs.pop(eid, None)
             made = agent.changed_files(before, agent.snapshot(root))

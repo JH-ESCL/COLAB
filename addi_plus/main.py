@@ -52,10 +52,43 @@ def _attach_std():
         pass
 
 
+_PY_FLAGS = {"-u", "-B", "-E", "-s", "-S", "-I", "-O", "-OO", "-q", "-b", "-bb", "-d", "-v"}
+
+
+def _pylibs_setup() -> tuple[Path, str]:
+    """설치한 외부 라이브러리 폴더를 sys.path에 넣는다. (폴더, 사내 PyPI 주소)"""
+    import json
+    import site
+    from store import app_home
+    home = app_home()
+    lib = home / "pylibs"
+    lib.mkdir(exist_ok=True)
+    before = list(sys.path)
+    site.addsitedir(str(lib))          # .pth 파일(pywin32 등)도 처리
+    added = [p for p in sys.path if p not in before]
+    sys.path[:] = added + before       # 사용자가 설치한 버전이 exe에 든 버전보다 먼저
+    try:
+        index = json.loads((home / "config.json").read_text(encoding="utf-8")).get("pip_index") or ""
+    except (OSError, ValueError):
+        index = ""
+    return home, index
+
+
 def run_python(argv: list[str]) -> int:
     """python 대신: run-python 파일.py 인자… / -c 코드 / -m 모듈 / --version"""
     _attach_std()
     _fix_stdio()
+    # 스크립트가 subprocess로 sys.executable(=ADDiPlus.exe)을 다시 부르면 앱 창 대신 파이썬으로 동작하게
+    os.environ["ADDI_AS_PYTHON"] = "1"
+    while argv and (argv[0] in _PY_FLAGS or argv[0] in ("-X", "-W")):   # python -u … 같은 옵션은 무시
+        argv = argv[2:] if argv[0] in ("-X", "-W") else argv[1:]
+    try:
+        home, index = _pylibs_setup()
+    except Exception:  # noqa: BLE001
+        home, index = None, ""
+    if home and len(argv) > 1 and argv[0] == "-m" and argv[1] == "pip":
+        import pylibs
+        argv = argv[:2] + pylibs.adjust_pip_argv(argv[2:], home, index)
     if argv and argv[0] in ("--version", "-V"):
         print("Python " + sys.version.split()[0])
         return 0
@@ -114,6 +147,8 @@ def smoke_test() -> int:
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--run-python":
         return run_python(sys.argv[2:])
+    if os.environ.get("ADDI_AS_PYTHON") == "1" and getattr(sys, "frozen", False):
+        return run_python(sys.argv[1:])     # 내장 파이썬 안에서 sys.executable을 다시 부른 경우
     _fix_stdio()
     ap = argparse.ArgumentParser(prog="ADDi+")
     ap.add_argument("--serve-only", action="store_true")

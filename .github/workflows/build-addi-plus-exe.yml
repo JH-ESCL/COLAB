@@ -45,7 +45,7 @@ jobs:
         run: python -m unittest tests.test_npm_mcp -v
 
       - name: Build exe (Python + web UI bundled, runs without installing anything)
-        run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --hidden-import clr main.py
+        run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --collect-all pip --hidden-import clr --hidden-import pylibs main.py
 
       - name: Self-test the exe (server + UI files inside the bundle)
         shell: pwsh
@@ -62,6 +62,18 @@ jobs:
           $so = Get-Content "$env:RUNNER_TEMP\so.txt" -Raw
           Write-Output "stdout: $so"
           if ($so -notmatch "stdout-ok 2") { throw "run-python stdout not captured" }
+          # 내장 pip: 인터넷 없이 .whl 폴더에서 설치 → import, sys.executable 재호출도 파이썬으로 동작
+          $env:ADDI_HOME = "$env:RUNNER_TEMP\addihome"
+          python tests\test_pylibs.py --make-wheel "$env:RUNNER_TEMP\whl"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "-m", "pip", "install", "addi_hello", "--no-index", "--find-links", "$env:RUNNER_TEMP\whl" -RedirectStandardOutput "$env:RUNNER_TEMP\pip.txt" -RedirectStandardError "$env:RUNNER_TEMP\pip_err.txt" -PassThru -Wait
+          Get-Content "$env:RUNNER_TEMP\pip.txt", "$env:RUNNER_TEMP\pip_err.txt"
+          if ($p.ExitCode -ne 0) { throw "bundled pip install failed ($($p.ExitCode))" }
+          Set-Content "$env:RUNNER_TEMP\usewhl.py" "import addi_hello, subprocess, sys; print(addi_hello.hi()); print('child', subprocess.run([sys.executable, '-c', 'print(40+2)'], capture_output=True, text=True).stdout.strip())"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "$env:RUNNER_TEMP\usewhl.py" -RedirectStandardOutput "$env:RUNNER_TEMP\use.txt" -PassThru -Wait
+          $so = Get-Content "$env:RUNNER_TEMP\use.txt" -Raw
+          Write-Output "use: $so"
+          if ($so -notmatch "hello from addi_hello") { throw "installed wheel not importable" }
+          if ($so -notmatch "child 42") { throw "sys.executable re-run did not act as python" }
 
       - uses: actions/upload-artifact@v4
         with:

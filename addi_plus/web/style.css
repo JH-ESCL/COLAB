@@ -375,3 +375,11 @@ body.incog #composer { border-color: color-mix(in srgb, #6b6b75 50%, var(--borde
 .pub-app { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-bottom: 6px; }
 .pub-app .ai { font-size: 22px; }
 #pub-desc { width: 100%; box-sizing: border-box; }
+
+/* Python 라이브러리 */
+.py-adv { margin: 10px 0; }
+.py-adv summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.py-log { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; background: var(--code-bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 10px 0; }
+.py-log.ok { border-color: var(--ok); }
+.py-log.bad { border-color: var(--danger); }

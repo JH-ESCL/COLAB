@@ -542,7 +542,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && $$(".modal").some(m => !m.hidden)) { $$(".modal").forEach(m => m.hidden = true); refreshTabs().catch(() => {}); }
 });
 $("#btn-settings").onclick = () => openSettings("conn");
-for (const b of $$(".th")) b.onclick = () => showSec(b.dataset.sec);
+for (const b of $$(".th")) b.onclick = () => { showSec(b.dataset.sec); if (b.dataset.sec === "py") loadPy(); };
 function showSec(sec) {
   for (const b of $$(".th")) b.classList.toggle("on", b.dataset.sec === sec);
   for (const s of $$("#settings .sec")) s.hidden = s.dataset.sec !== sec;
@@ -557,6 +557,7 @@ function openSettings(sec) {
   if (sec === "apps") loadShare();
   showSec(sec || "conn"); openModal("settings");
   if (sec === "mcp") { loadMcp(); loadCatalog(); }
+  if (sec === "py") loadPy();
 }
 function renderSettingsStatus() {
   const b = $("#s-status");
@@ -1241,3 +1242,52 @@ document.addEventListener("keydown", e => {    // 문서 캡처 단계: 입력�
     else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); $("#slash-menu").hidden = true; }
   }
 }, true);
+
+// ---------------------------------------------------------------- Python 라이브러리 (코딩 탭용 pip)
+async function loadPy(data) {
+  try { data = data || await api("pylibs"); } catch (e) { toast(e.message); return; }
+  $("#py-status").className = "status-box ok";
+  $("#py-status").textContent = (data.python || "Python") + "  ·  설치 폴더: " + data.dir;
+  if (document.activeElement !== $("#py-links")) $("#py-links").value = data.links || "";
+  if (document.activeElement !== $("#py-index")) $("#py-index").value = data.index || "";
+  const m = /(\d+\.\d+)/.exec(data.python || ""); if (m) $("#py-ver").textContent = m[1];
+  if (data.links || data.index) $(".py-adv").open = true;
+  const box = $("#py-list"); box.innerHTML = "";
+  $("#py-count").textContent = data.items.length ? `${data.items.length}개` : "";
+  if (!data.items.length) box.append(h("div", { class: "muted empty-note", text: "아직 설치한 라이브러리가 없습니다." }));
+  for (const it of data.items) {
+    box.append(h("div", { class: "share-row" },
+      h("span", { class: "ai", text: "📦" }),
+      h("div", { class: "share-txt" },
+        h("div", {}, h("b", { text: it.name }), h("span", { class: "muted small", text: " " + it.version })),
+        it.summary ? h("div", { class: "muted small", text: it.summary }) : null),
+      h("button", { class: "icon-btn", text: "🗑", title: "제거", onclick: async () => {
+        if (!confirm(`‘${it.name}’을(를) 제거할까요?`)) return;
+        try { loadPy(await api("pylibs/" + encodeURIComponent(it.name), { method: "DELETE" })); toast(`${it.name} 제거함`); } catch (e) { toast(e.message); }
+      } })));
+  }
+}
+$("#py-install").onclick = async () => {
+  const b = $("#py-install"), log = $("#py-log"), pk = $("#py-pkgs").value.trim();
+  if (!pk) { $("#py-pkgs").focus(); return; }
+  b.disabled = true; b.textContent = "설치 중…";
+  log.hidden = false; log.className = "py-log"; log.textContent = "pip install " + pk + " …\n(큰 라이브러리는 몇 분 걸릴 수 있습니다)";
+  try {
+    const r = await api("pylibs/install", { body: { packages: pk, links: $("#py-links").value.trim(), index: $("#py-index").value.trim() } });
+    log.textContent = r.log || (r.ok ? "완료" : "실패");
+    log.className = "py-log " + (r.ok ? "ok" : "bad");
+    if (r.ok) { $("#py-pkgs").value = ""; toast("설치했습니다. 코딩 탭에서 바로 import할 수 있습니다."); }
+    loadPy(r);
+  } catch (e) { log.textContent = e.message; log.className = "py-log bad"; }
+  b.disabled = false; b.textContent = "설치";
+};
+$("#py-pkgs").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) $("#py-install").click(); });
+$("#py-links-pick").onclick = async () => {
+  try { const r = await api("pick_folder", { body: { initial: $("#py-links").value } }); if (r.path) { $("#py-links").value = r.path; savePyCfg(); } } catch (e) { toast(e.message); }
+};
+function savePyCfg() {
+  api("settings", { body: { pip_links: $("#py-links").value.trim(), pip_index: $("#py-index").value.trim() } }).then(r => { S = r; }).catch(() => {});
+}
+for (const id of ["#py-links", "#py-index"]) $(id).addEventListener("change", savePyCfg);
+$("#py-open").onclick = () => api("pylibs/open", { body: {} }).catch(e => toast(e.message));
+$("#py-refresh").onclick = () => loadPy();

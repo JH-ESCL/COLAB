@@ -167,6 +167,7 @@
       <button class="th on" data-sec="conn">연결·모델</button>
       <button class="th" data-sec="apps">앱 관리</button>
       <button class="th" data-sec="mcp">MCP·플러그인</button>
+      <button class="th" data-sec="py">Python 라이브러리</button>
       <button class="th" data-sec="about">정보</button>
     </div>
     <div class="sec" data-sec="conn">
@@ -250,6 +251,25 @@
       <p class="muted">플러그인(.zip)은 MCP 서버·HTML 앱·/명령·지침을 한 번에 설치합니다. 안에 <code>plugin.json</code>이 있어야 합니다.</p>
       <div id="plugin-list"></div>
       <div class="row end"><input type="file" id="plugin-file" accept=".zip" hidden><button class="btn primary" id="plugin-install">＋ 플러그인 설치 (.zip)</button></div>
+    </div>
+    <div class="sec" data-sec="py" hidden>
+      <p class="muted">코딩 탭에서 실행하는 파이썬 코드에 외부 라이브러리(numpy, pandas, requests…)를 추가합니다.
+        설치한 라이브러리는 아래 폴더 한 곳에 모이고, ADDi+ 내장 파이썬이든 PC의 파이썬이든 바로 <code>import</code>됩니다.</p>
+      <div id="py-status" class="status-box"></div>
+      <label>설치할 라이브러리 <span class="muted">(띄어쓰기로 여러 개 · 버전 지정 가능: <code>pandas==2.2.3</code> · .whl 파일 경로도 됨)</span></label>
+      <div class="row"><input id="py-pkgs" placeholder="예: numpy pandas openpyxl"><button class="btn primary" id="py-install">설치</button></div>
+      <details class="py-adv">
+        <summary>사내망·오프라인 설치 설정</summary>
+        <label>wheel(.whl) 폴더 <span class="muted">— 인터넷이 막힌 PC: 다른 PC에서 받은 .whl 파일을 모아 둔 폴더(공유 폴더 가능)</span></label>
+        <div class="row"><input id="py-links" placeholder="예: \\파일서버\공유\python-wheels"><button class="btn" id="py-links-pick">폴더 고르기…</button></div>
+        <label>사내 PyPI 미러 주소 <span class="muted">— 비우면 pypi.org (wheel 폴더만 있으면 그 폴더에서만 찾음)</span></label>
+        <input id="py-index" placeholder="예: http://nexus.company/repository/pypi/simple">
+        <p class="muted small">wheel 받는 법(인터넷 되는 PC): <code>pip download 이름 -d 폴더 --only-binary=:all: --platform win_amd64 --python-version <span id="py-ver">3.12</span></code></p>
+      </details>
+      <pre id="py-log" class="py-log" hidden></pre>
+      <h3 class="sub-h">설치된 라이브러리 <span class="muted small" id="py-count"></span></h3>
+      <div id="py-list"></div>
+      <div class="row end"><button class="btn" id="py-open">📁 폴더 열기</button><button class="btn" id="py-refresh">↻ 새로 고침</button></div>
     </div>
     <div class="sec" data-sec="about" hidden>
       <div class="about">

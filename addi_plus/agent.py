@@ -76,8 +76,11 @@ class ToolError(ValueError):
 
 # ---------------------------------------------------------------- 파이썬 환경
 def python_env(home: Path) -> dict:
-    """명령 실행에 쓸 파이썬. PC에 없으면 ADDi+ 안의 파이썬을 python 명령으로 쓸 수 있게 한다."""
-    info = {"system": "", "bundled": False, "path_add": ""}
+    """명령 실행에 쓸 파이썬. PC에 없으면 ADDi+ 안의 파이썬을 python·pip 명령으로 쓸 수 있게 한다.
+    pip으로 설치한 외부 라이브러리는 <home>/pylibs에 모이고, 어느 파이썬이든 거기서 불러온다."""
+    lib = home / "pylibs"
+    lib.mkdir(exist_ok=True)
+    info = {"system": "", "bundled": False, "path_add": "", "exe": "", "pythonpath": str(lib)}
     for name in ("python", "python3", "py"):
         p = shutil.which(name)
         if not p or "WindowsApps" in p:  # 윈도우 스토어 안내용 가짜 python 제외
@@ -86,7 +89,7 @@ def python_env(home: Path) -> dict:
             r = subprocess.run([p, "--version"], capture_output=True, text=True, timeout=8,
                                creationflags=_NO_WINDOW)
             if r.returncode == 0:
-                info["system"] = f"{(r.stdout or r.stderr).strip()} ({p})"
+                info.update(system=f"{(r.stdout or r.stderr).strip()} ({p})", exe=p)
                 return info
         except (OSError, subprocess.SubprocessError):
             continue
@@ -98,14 +101,15 @@ def python_env(home: Path) -> dict:
     launch = f'"{exe}" --run-python' if frozen else f'"{exe}" "{main_py}" --run-python'
     if IS_WIN:
         (shim / "python.cmd").write_text(f"@echo off\r\n{launch} %*\r\n", encoding="utf-8")
-        (shim / "pip.cmd").write_text("@echo off\r\necho ADDi+ 내장 Python은 pip 설치를 지원하지 않습니다. "
-                                      "python.org에서 Python을 설치하세요. 1>&2\r\nexit /b 1\r\n", encoding="utf-8")
+        (shim / "pip.cmd").write_text(f"@echo off\r\n{launch} -m pip %*\r\n", encoding="utf-8")
     else:
-        sh = shim / "python"
-        sh.write_text(f"#!/bin/sh\nexec {launch} \"$@\"\n", encoding="utf-8")
-        sh.chmod(0o755)
+        for n, extra in (("python", ""), ("pip", " -m pip")):
+            sh = shim / n
+            sh.write_text(f"#!/bin/sh\nexec {launch}{extra} \"$@\"\n", encoding="utf-8")
+            sh.chmod(0o755)
     info.update(bundled=True, path_add=str(shim),
-                system=f"PC에 Python 없음 → ADDi+ 내장 Python {sys.version.split()[0]} 사용 (표준 라이브러리만, pip 불가)")
+                system=f"PC에 Python 없음 → ADDi+ 내장 Python {sys.version.split()[0]} 사용 "
+                       f"(pip install 가능 · 설정 → Python 라이브러리)")
     return info
 
 
@@ -336,8 +340,13 @@ def changed_files(before: dict, after: dict) -> list[str]:
     return ch[:30]
 
 
-def run_shell(command: str, cwd: Path, timeout: int, env_add: str, should_stop) -> tuple[int, str]:
+def run_shell(command: str, cwd: Path, timeout: int, env_add, should_stop) -> tuple[int, str]:
+    """env_add: PATH 앞에 붙일 폴더(문자열) 또는 python_env()가 준 dict(path_add·pythonpath)."""
     env = dict(os.environ)
+    if isinstance(env_add, dict):
+        if env_add.get("pythonpath"):    # 설치한 외부 라이브러리(pylibs)를 PC 파이썬에서도 쓰게
+            env["PYTHONPATH"] = env_add["pythonpath"] + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env_add = env_add.get("path_add", "")
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     env.setdefault("MPLBACKEND", "Agg")   # plt.show()가 창을 띄워 멈추지 않도록(그림은 파일로 저장)
@@ -508,6 +517,8 @@ def system_prompt(ws: Workspace, py: dict, text_mode: bool, extra_tools=None, ex
 작업 폴더: {ws.root}
 운영체제 셸: {shell}
 Python: {py.get('system') or '확인 안 됨'}
+외부 파이썬 라이브러리: {"`pip install 이름`으로 설치하면" if py.get('bundled') else "`python -m pip install --target \"" + str(py.get('pythonpath') or '') + "\" 이름`으로 설치하면"} {py.get('pythonpath') or 'pylibs'} 폴더에 들어가 바로 import됩니다.
+  (사내망에서 설치가 안 되면 사용자에게 설정 → Python 라이브러리에서 .whl 폴더나 사내 미러를 지정하라고 안내)
 오늘 날짜: {time.strftime('%Y-%m-%d')}
 
 ## 일하는 방법
@@ -778,7 +789,7 @@ class Run:
             elif name == "run_command":
                 timeout = max(5, min(int(args.get("timeout") or 120), 600))
                 before = snapshot(ws.root)
-                code, text = run_shell(item["command"], ws.root, timeout, self.core.py_env.get("path_add", ""),
+                code, text = run_shell(item["command"], ws.root, timeout, self.core.py_env,
                                        lambda: self.stop)
                 made = changed_files(before, snapshot(ws.root))
                 text = clip(text.strip() or "(출력 없음)")

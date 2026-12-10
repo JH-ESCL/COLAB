@@ -229,6 +229,26 @@ def main():
         assert pg.input_value("#input").endswith("앱 만들어줘"), pg.input_value("#input")
         pg.fill("#input", "")
 
+        # Python 라이브러리: wheel 폴더 지정 → 설치(오프라인) → 목록 → 제거
+        from test_pylibs import make_wheel
+        whl_dir = Path(tempfile.mkdtemp(prefix="addi_whl_"))
+        make_wheel(whl_dir)
+        core.py_env = dict(core.py_env, bundled=True)
+        pg.click("#btn-settings")
+        pg.click(".th[data-sec=py]")
+        pg.wait_for_selector("#py-status.ok")
+        pg.click(".py-adv summary")
+        pg.fill("#py-links", str(whl_dir))
+        pg.fill("#py-pkgs", "addi_hello")
+        pg.click("#py-install")
+        pg.wait_for_selector("#py-list .share-row:has-text('addi_hello')", timeout=120000)
+        assert "ok" in pg.get_attribute("#py-log", "class"), pg.inner_text("#py-log")
+        pg.screenshot(path=str(OUT / "17p_pylibs.png"))
+        pg.once("dialog", lambda d: d.accept())
+        pg.click("#py-list .share-row:has-text('addi_hello') .icon-btn")
+        pg.wait_for_selector("#py-list .empty-note")
+        pg.keyboard.press("Escape")
+
         # MCP 서버 추가(JSON 붙여넣기) → 대화에서 도구 사용(승인)
         cfg = _json.dumps({"mcpServers": {"calc": {"command": sys.executable, "args": [str(ROOT / "tests" / "mock_mcp.py")]}}}, indent=1)
         pg.click("#btn-settings")

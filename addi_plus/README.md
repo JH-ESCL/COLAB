@@ -24,7 +24,12 @@
   - 요청마다 바꾼 파일을 보여 주고, **되돌리기**로 원래대로 돌릴 수 있습니다.
   - 작업 폴더 밖의 파일은 읽거나 쓸 수 없습니다.
   - 작업 폴더에 `ADDI.md`나 `AGENTS.md`가 있으면 그 규칙을 따릅니다.
-  - PC에 Python이 없으면 ADDi+ 안의 Python을 `python` 명령으로 씁니다. 표준 라이브러리만 쓸 수 있고 pip는 안 됩니다.
+  - PC에 Python이 없으면 ADDi+ 안의 Python을 `python` 명령으로 씁니다. pip도 들어 있어 `pip install 이름`이 됩니다.
+  - 외부 라이브러리: **설정 → Python 라이브러리**에서 이름을 넣고 설치(또는 코딩 탭에서 `pip install`).
+    `%LOCALAPPDATA%\ADDi+\pylibs` 한 곳에 설치되고, 내장 Python·PC Python 모두 바로 `import`합니다.
+    - 인터넷이 막힌 PC: `.whl` 파일을 모은 폴더(공유 폴더 가능)를 지정하면 그 폴더에서만 설치합니다.
+      받는 법(인터넷 되는 PC): `pip download 이름 -d 폴더 --only-binary=:all: --platform win_amd64 --python-version 3.12`
+    - 사내 PyPI 미러(Nexus 등) 주소도 지정할 수 있습니다. 내장 Python은 컴파일이 필요 없는 wheel만 설치합니다.
   - 서버가 도구 호출(function calling)을 지원하지 않으면 글 방식(`<tool_call>`)으로 자동 전환합니다.
   - “○○ 앱 만들어줘”라고 하면 HTML 파일을 만든 뒤 `add_app` 도구로 ADDi+ 탭에 추가합니다.
 - **HTML 앱**: HTML 파일 하나로 된 도구를 탭으로 추가하거나 지울 수 있습니다(왼쪽 아래 ＋).
