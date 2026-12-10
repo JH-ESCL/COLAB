@@ -74,6 +74,16 @@ def _pylibs_setup() -> tuple[Path, str]:
     return home, index
 
 
+def _frozen_pip_fix():
+    """exe(PyInstaller) 안의 pip: distlib이 PyInstaller 모듈 로더를 몰라 실패하므로 일반 폴더 방식으로 등록."""
+    try:
+        import pip._vendor.distlib as dl
+        from pip._vendor.distlib import resources
+        resources.register_finder(dl.__loader__, resources.ResourceFinder)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_python(argv: list[str]) -> int:
     """python 대신: run-python 파일.py 인자… / -c 코드 / -m 모듈 / --version"""
     _attach_std()
@@ -88,6 +98,8 @@ def run_python(argv: list[str]) -> int:
         home, index = None, ""
     if home and len(argv) > 1 and argv[0] == "-m" and argv[1] == "pip":
         import pylibs
+        if getattr(sys, "frozen", False):
+            _frozen_pip_fix()
         argv = argv[:2] + pylibs.adjust_pip_argv(argv[2:], home, index)
     if argv and argv[0] in ("--version", "-V"):
         print("Python " + sys.version.split()[0])
