@@ -301,6 +301,7 @@ def main() -> int:
     ap.add_argument("--browser", action="store_true")
     ap.add_argument("--smoke-test", action="store_true")
     ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--tab", default="", help="처음에 열 탭(앱 id). 예: 바로가기로 특정 앱 열기")
     a = ap.parse_args()
     if a.smoke_test:
         return smoke_test()
@@ -315,6 +316,8 @@ def main() -> int:
                 time.sleep(3600)
         except KeyboardInterrupt:
             return 0
+    if a.tab:
+        url += "#tab=" + "".join(c for c in a.tab if c.isalnum() or c in "-_")
     if not a.browser and open_window(core, url, VERSION) == "closed":
         return 0
     webbrowser.open(url)

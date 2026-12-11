@@ -57,7 +57,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;"
 
 /* ================================================================ 상태 */
 let S = { tabs: [], models: [], roles: {}, chat_models: [], config: {} };
-let activeTab = LS.get("tab", "chat");
+let activeTab = (location.hash.match(/tab=([\w-]+)/) || [])[1] || LS.get("tab", "chat");   // ADDiPlus.exe --tab <앱 id>
 
 async function loadState() {
   S = await api("state");
