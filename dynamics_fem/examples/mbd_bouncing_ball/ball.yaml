@@ -1,0 +1,45 @@
+# 강구 낙하·충돌 예제 (접촉: Adams IMPACT 방식 + 쿨롱 마찰)
+#  - 반지름 20 mm 강구를 바닥 위 180 mm 에서 수평속도 500 mm/s 로 놓음
+#  - 바닥과 반발·마찰 → 튀면서 회전(스핀) 발생
+model:
+  name: bouncing_ball
+  units: {length: mm, angle: deg}
+  gravity: [0, 0, -9806.65]
+
+geometry:
+  step_file: ball.step
+
+ground:
+  volumes: [2]                   # 바닥판 (표시용)
+
+parts:
+  - name: ball
+    volumes: [1]
+    material: steel
+    initial_velocity: [500, 0, 0]          # mm/s
+
+forces:
+  - name: floor_contact
+    type: contact
+    sphere: {part: ball, center: [0, 0, 200], radius: 20}
+    plane:  {part: ground, point: [0, 0, 0], normal: [0, 0, 1]}
+    stiffness: 1.0e5            # N/mm^e
+    exponent: 1.5               # Hertz 접촉
+    damping: 0.2                # N*s/mm (최대 침투깊이에서)
+    penetration: 0.01           # mm, 감쇠가 최대가 되는 침투깊이
+    mu_static: 0.3
+    mu_dynamic: 0.2
+    v_static: 1.0               # mm/s
+    v_dynamic: 10.0             # mm/s
+
+markers:
+  - {name: ball_top, part: ball, point: [0, 0, 220]}
+
+analysis:
+  dynamic:
+    end_time: 1.2
+    steps: 600
+    integrator: LSODA
+
+output:
+  dir: results
