@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 AUTHOR = "SJH"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def app_home() -> Path:

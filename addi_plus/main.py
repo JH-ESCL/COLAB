@@ -171,7 +171,7 @@ def main() -> int:
     if a.smoke_test:
         return smoke_test()
     import server
-    from store import AUTHOR, VERSION
+    from store import VERSION
     core, srv, url = server.start(port=a.port)
     if a.serve_only:
         print(url, flush=True)
@@ -184,7 +184,7 @@ def main() -> int:
     if not a.browser:
         try:
             import webview  # pywebview (Windows: Edge WebView2)
-            webview.create_window(f"ADDi+  ·  제작: {AUTHOR}", url, width=1320, height=860, min_size=(900, 600),
+            webview.create_window(f"ADDi+  v{VERSION}", url, width=1320, height=860, min_size=(900, 600),
                                   text_select=True)
             webview.start(private_mode=False, storage_path=str(core.home / "webview"))
             return 0

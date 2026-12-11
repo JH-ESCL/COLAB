@@ -66,7 +66,7 @@ async function loadState() {
   renderConn();
   renderModelPick();
   renderMcpBadge();
-  $("#author").textContent = S.author; $("#ver").textContent = "v" + S.version; $("#home-path").textContent = "데이터 폴더: " + S.home;
+  $("#author").textContent = S.author; document.title = "ADDi+ v" + S.version; $(".brand").title = "ADDi+ v" + S.version; $("#ver").textContent = "v" + S.version; $("#home-path").textContent = "데이터 폴더: " + S.home;
 }
 
 /* ================================================================ 테마 */
@@ -317,8 +317,43 @@ async function saveToDownloads(body) {
 
 /* 마크다운 */
 marked.setOptions({ gfm: true, breaks: true });
+// **굵게**: 표준 규칙은 `**F(x)**는`처럼 문장부호 뒤에 한글이 붙으면 굵게로 보지 않아 ** 가 그대로 보인다 → 느슨하게 처리
+marked.use({ extensions: [{
+  name: "strongLoose", level: "inline",
+  start(src) { const i = src.indexOf("**"); return i < 0 ? undefined : i; },
+  tokenizer(src) {
+    const m = /^\*\*(?![\s*])([^\n]*?[^\s*])\*\*(?!\*)/.exec(src);
+    if (m) return { type: "strongLoose", raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
+  },
+  renderer(t) { return "<strong>" + this.parser.parseInline(t.tokens) + "</strong>"; },
+}] });
+
+// 수식: $…$, $$…$$, \(…\), \[…\] → KaTeX (코드 블록·인라인 코드 안은 그대로)
+function extractMath(text) {
+  const out = [];
+  if (typeof katex === "undefined" || !/[$\\]/.test(text)) return { text, out };
+  const put = (tex, display) => {
+    let html;
+    try { html = katex.renderToString(tex.trim(), { displayMode: display, throwOnError: false, output: "htmlAndMathml" }); }
+    catch { return null; }
+    out.push(html); return `MATHPH${out.length - 1}END`;
+  };
+  const parts = text.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/);
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = parts[i]
+      .replace(/\$\$([\s\S]+?)\$\$/g, (m, t) => { const p = put(t, true); return p ? `\n\n${p}\n\n` : m; })
+      .replace(/\\\[([\s\S]+?)\\\]/g, (m, t) => { const p = put(t, true); return p ? `\n\n${p}\n\n` : m; })
+      .replace(/\\\(([\s\S]+?)\\\)/g, (m, t) => put(t, false) || m)
+      // $x$: 여는 $ 뒤·닫는 $ 앞은 공백이 아니고, 닫는 $ 뒤에 숫자가 없어야 함 ($5와 $10 같은 금액 제외)
+      .replace(/(^|[^\\$])\$(?![\s$])([^\n$]*?[^\s\\$])\$(?!\d)/g, (m, pre, t) => { const p = put(t, false); return p ? pre + p : m; });
+  }
+  return { text: parts.join(""), out };
+}
 function setMD(el, text) {
-  el.innerHTML = DOMPurify.sanitize(marked.parse(text || ""), { ADD_ATTR: ["target"] });
+  const math = extractMath(text || "");
+  let html = DOMPurify.sanitize(marked.parse(math.text), { ADD_ATTR: ["target"] });
+  if (math.out.length) html = html.replace(/MATHPH(\d+)END/g, (m, i) => math.out[+i] ?? m);
+  el.innerHTML = html;
   for (const pre of $$("pre", el)) {
     const code = $("code", pre);
     if (!code) continue;
