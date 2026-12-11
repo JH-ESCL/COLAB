@@ -45,7 +45,7 @@ jobs:
         run: python -m unittest tests.test_npm_mcp -v
 
       - name: Build exe (Python + web UI bundled, runs without installing anything)
-        run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --collect-all pip --collect-data pptx --collect-data docx --collect-data fpdf --hidden-import docgen --hidden-import clr --hidden-import pylibs main.py
+        run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --collect-all pip --collect-data pptx --collect-data docx --collect-data fpdf --hidden-import docgen --hidden-import clr --hidden-import pylibs --hidden-import docsearch main.py
 
       - name: Self-test the exe (server + UI files inside the bundle)
         shell: pwsh
