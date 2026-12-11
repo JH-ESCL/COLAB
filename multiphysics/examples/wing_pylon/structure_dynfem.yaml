@@ -1,0 +1,9 @@
+# 같은 기둥을 dynfem run 으로 풀 때의 구조 입력 (wing_pylon.yaml 의 structure 를 바꿔 쓰는 예).
+#   structure: {solver: dynfem, input: structure_dynfem.yaml, beam_check: ...}
+#   coupling.mbd_to_structure.where: {plane: {axis: z, value: max}}
+geometry: {step_file: pylon.step, unit: mm}
+mesh: {size: 8, order: 2}
+materials: [{name: s275}]
+constraints:
+  - {name: base, type: fixed, where: {plane: {axis: z, value: min}}}
+output: {vtk: false, animation: false}

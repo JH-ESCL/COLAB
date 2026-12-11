@@ -1,0 +1,191 @@
+{
+  "name": "wing_pylon_gust",
+  "aero": {
+    "roi": "total",
+    "alpha_deg": 6.0,
+    "V0_mps": 30.0,
+    "q0_Pa": 551.2500081559295,
+    "mach": 0.08815906555980654,
+    "CL": 0.39572666612947965,
+    "CD": 0.020656999138900373,
+    "Cm": 0.06979837511950235,
+    "panels": 2898,
+    "reference": {
+      "area": 2.56,
+      "chord": 0.8,
+      "span": 3.2,
+      "moment_center": [
+        0.32,
+        0.0,
+        0.0
+      ]
+    },
+    "application_point_m": [
+      0.32,
+      0.0,
+      0.0
+    ],
+    "F_N": [
+      -29.38240138065237,
+      0.0004728810133540623,
+      558.4373605321975
+    ],
+    "M_Nm": [
+      -0.017636480777178998,
+      78.79957474077963,
+      -0.00015252242346906059
+    ]
+  },
+  "mbd": {
+    "history": "gust_1cos",
+    "joint": "hinge",
+    "length_unit": "mm",
+    "end_time_s": 0.8,
+    "steps": 401,
+    "max_load_factor": 1.7773879458613546,
+    "max_joint_force_N": 794.0146926449012,
+    "max_joint_torque_Nm": 181.14814222937707,
+    "quasi_static_joint_force_N": [
+      -29.382401387482425,
+      0.0004728810132411437,
+      361.6957657025578
+    ],
+    "max_interface_moment_Nm": 122.02291137078232,
+    "dynamic_amplification_force": 0.9955923304971663,
+    "dynamic_amplification_moment": 1.0669761237591056,
+    "verify": {
+      "parts": 1,
+      "equations": 5,
+      "rank": 5,
+      "dof": 1,
+      "gruebler": 1,
+      "redundant": []
+    },
+    "max_constraint_error": 2.458622194723148e-11
+  },
+  "structure": {
+    "solver": "step_fea",
+    "length_unit": "mm",
+    "interface_surfaces": [
+      3
+    ],
+    "interface_center": [
+      -5.40336681186388e-17,
+      1.080673362372776e-16,
+      -49.99999999999999
+    ],
+    "cases": [
+      {
+        "label": "max_force",
+        "time": 0.17400000000000002,
+        "F_N": [
+          -52.106761081458046,
+          0.0008403318870203143,
+          792.3031096650262
+        ],
+        "M_face_Nm": [
+          -0.031382875676513246,
+          -105.17854852129679,
+          -2.1333431198702186e-06
+        ],
+        "dir": "/home/user/COLAB/multiphysics/examples/wing_pylon/results/structure/max_force",
+        "max_von_mises_MPa": 3.340331317345077,
+        "max_vm_location": [
+          50.0,
+          50.0,
+          -1000.0
+        ],
+        "max_displacement": 0.08430991291944702,
+        "interface_displacement": [
+          -0.08344310736536535,
+          5.297954868976871e-05,
+          0.001741902794042974
+        ],
+        "reaction_total_N": [
+          52.107,
+          -0.001,
+          -792.303
+        ],
+        "equilibrium_error_N": 0.0,
+        "safety_factor": {
+          "SS275": {
+            "safety_factor": 82.327
+          }
+        },
+        "vm_image": "02_von_Mises_응력.png",
+        "mesh": {
+          "nodes": 64540,
+          "elements": 32060,
+          "element_type": "tet10"
+        },
+        "beam_check": {
+          "tip_disp": -0.08241826771011478,
+          "sigma_root_MPa": 2.472228876804344,
+          "M_root_Nm": [
+            -0.032181190969182545,
+            -154.67997154868192,
+            -2.1333431198702186e-06
+          ],
+          "direction": "x",
+          "_k": 0
+        }
+      },
+      {
+        "label": "max_moment",
+        "time": 0.158,
+        "F_N": [
+          -48.37357016508605,
+          0.0007903541510635179,
+          743.2418335193126
+        ],
+        "M_face_Nm": [
+          -0.02951641660440742,
+          -122.02290780088363,
+          -2.0064650843059e-06
+        ],
+        "dir": "/home/user/COLAB/multiphysics/examples/wing_pylon/results/structure/max_moment",
+        "max_von_mises_MPa": 3.5461931279689556,
+        "max_vm_location": [
+          50.0,
+          50.0,
+          -1000.0
+        ],
+        "max_displacement": 0.09283588104182602,
+        "interface_displacement": [
+          -0.09195619212798219,
+          4.9893521266752884e-05,
+          0.0016340390382921276
+        ],
+        "reaction_total_N": [
+          48.374,
+          -0.001,
+          -743.242
+        ],
+        "equilibrium_error_N": 0.0,
+        "safety_factor": {
+          "SS275": {
+            "safety_factor": 77.548
+          }
+        },
+        "vm_image": "02_von_Mises_응력.png",
+        "mesh": {
+          "nodes": 64540,
+          "elements": 32060,
+          "element_type": "tet10"
+        },
+        "beam_check": {
+          "tip_disp": -0.0910549826739531,
+          "sigma_root_MPa": 2.6290744551210943,
+          "M_root_Nm": [
+            -0.03026725304791776,
+            -167.97779945771538,
+            -2.0064650843059e-06
+          ],
+          "direction": "x",
+          "_k": 0
+        }
+      }
+    ]
+  },
+  "elapsed_s": 163.6767601966858
+}

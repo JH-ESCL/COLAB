@@ -1,0 +1,7 @@
+numpy
+scipy
+matplotlib
+gmsh
+pyamg
+# 선택: 큰 모델을 훨씬 빨리 푸는 직접해법 (Intel MKL, x86-64 Windows/Linux/Intel Mac 전용)
+pypardiso; platform_machine == "x86_64" or platform_machine == "AMD64"

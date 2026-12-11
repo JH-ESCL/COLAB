@@ -1,0 +1,7 @@
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
+gmsh>=4.11
+pyyaml>=6.0
+numba>=0.58      # 선택: 영향계수 계산 ~20배 가속
+PySide6>=6.5     # 선택: GUI (aero_gui.py). PyQt6 도 가능
