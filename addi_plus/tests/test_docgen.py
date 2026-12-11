@@ -206,6 +206,21 @@ class TestDocChat(Base):
         ev = self.call("/api/chat", {"text": "CSV로도 줘", "conv_id": cid})
         self.assertEqual(next(e for e in ev if e["t"] == "doc")["doc"]["name"], "예산.csv")
 
+    def test_incognito_doc_and_open(self):
+        ev = self.call("/api/chat", {"text": "회의록을 워드로 작성해줘", "incognito": True})
+        doc = next(e for e in ev if e["t"] == "doc")["doc"]
+        self.assertEqual(doc["format"], "docx")
+        self.assertIsNone(self.core.store.file(doc["file"]))          # 시크릿: 디스크 기록에 안 남음
+        import tempfile
+        from unittest import mock
+        with mock.patch("pathlib.Path.home", return_value=Path(tempfile.mkdtemp())):
+            p = Path(self.call("/api/save", {"file_id": doc["file"], "ask": True})["path"])
+        self.assertEqual(p.read_bytes()[:2], b"PK")
+        with mock.patch("server.open_in_explorer") as op:
+            r = self.call("/api/files/open", {"file_id": doc["file"]})
+        self.assertTrue(r["path"].endswith(".docx"))
+        op.assert_called_once()
+
     def test_plain_chat_not_doc(self):
         ev = self.call("/api/chat", {"text": "보고서 잘 쓰는 요령 알려줘"})
         self.assertFalse(any(e["t"] == "doc" for e in ev))

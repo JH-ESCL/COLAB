@@ -28,6 +28,7 @@
     - 답변 아래 카드의 **저장**(저장 위치 고르는 창)·**열기**(PowerPoint·Word로 바로 열기)
     - 이어서 “3번 슬라이드에 표 넣어줘”라고 하면 그 문서를 고쳐 새 버전을 만들고, “워드로도·PDF로도 만들어줘”라고 하면 같은 내용을 다른 형식으로 만듭니다.
     - “HTML 슬라이드 만들어줘”처럼 화면용을 원하면 아티팩트로 만듭니다.
+    - 자세한 사용법: [문서 내보내기 가이드](docs/문서_내보내기_가이드.md)
   - **/ 명령**: 입력창에 `/`를 치면 /앱, /그림, /슬라이드, /워드, /엑셀, /PDF, /요약, /번역과 플러그인 명령이 나옵니다.
 - **코딩**: 작업 폴더를 고르면 AI가 그 폴더의 파일을 보고, 찾고, 고치고, 명령(PowerShell)을 실행해 요청을 끝까지 처리합니다.
   - 권한: *매번 묻기* / *파일 수정은 자동* / *모두 자동*
@@ -125,5 +126,7 @@ await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev
 - 테스트:
   - `python -m unittest discover -s tests`
   - 화면 점검: `python tests/ui_check.py`
-  - 가이드북 캡처: `python tests/guide_shots.py . docs/guide` (빨간 테두리·번호가 들어간 화면 34장)
+  - 가이드북 캡처: `python tests/guide_shots.py . docs/guide` (빨간 테두리·번호가 들어간 화면 38장)
+  - 만든 파일 모습: `python tests/guide_doc_files.py docs/guide` (LibreOffice 필요, g35e)
+  - 문서 내보내기 가이드: [docs/문서_내보내기_가이드.md](docs/문서_내보내기_가이드.md)
 - 데이터 위치: `%LOCALAPPDATA%\ADDi+`

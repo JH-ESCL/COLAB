@@ -292,7 +292,7 @@ def smoke_test() -> int:
         try:
             data, heads = docgen.build(fmt, sample)
         except RuntimeError as e:          # 이 PC에 한글 글꼴이 없으면 PDF만 건너뜀
-            if fmt != "pdf":
+            if fmt != "pdf" or os.name == "nt":     # Windows에는 맑은 고딕이 있으므로 PDF도 꼭 만들어져야 함
                 raise
             print("PDF 건너뜀:", e)
             continue

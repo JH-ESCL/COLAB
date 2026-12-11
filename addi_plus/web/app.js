@@ -412,7 +412,7 @@ async function send(opts = {}) {
   const body = { conv_id: curConv, text, files, model: $("#model-pick").value, incognito: incog, ...opts };
   if (!opts.regen_from && !opts.edit_id) {
     curMsgs.push({ id: "tmp", role: "user", content: text, files: pending.map(f => ({ ...f })) });
-    $("#input").value = ""; autoGrow(); pending.length = 0; renderPending();
+    $("#input").value = ""; autoGrow(); pending.length = 0; renderPending(); updateRouteHint();
   }
   renderMsgs();
   const m = { role: "assistant", content: "", think: "", model: "" };

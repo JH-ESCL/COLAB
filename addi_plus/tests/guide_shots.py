@@ -30,6 +30,13 @@ def nicer(model, messages):
     text = last if isinstance(last, str) else " ".join(p.get("text", "") for p in last if p.get("type") == "text")
     if "다음에 입력할 가능성" in str(messages[0].get("content")):
         return "", "사용자: “팀장님께 보낼 예시 보고서도 써 줘”" if "보고서" in str(messages) else "사용자: “예시도 하나 보여줘”"
+    sys0 = str(messages[0].get("content"))
+    if "발표 자료를 만드는 전문가" in sys0:
+        return "주간 보고 흐름(요약 → 성과 → 이슈 → 계획)으로 구성", DECK
+    if "사내 문서를 작성하는 전문가" in sys0:
+        return "보고서 형식으로 구성", REPORT
+    if "엑셀 표를 만드는 전문가" in sys0:
+        return "표·합계 수식·차트 구성", SHEET
     if "제작 도우미" in str(messages[0].get("content")):
         html = CHART if "매출" in text else CALC
         return "화면 구성과 동작을 설계함", "```html\n" + html + "\n```"
@@ -48,6 +55,7 @@ def nicer(model, messages):
     return _orig(model, messages)
 
 
+from guide_doc_files import DECK, REPORT, SHEET  # noqa: E402
 mock_server.answer_for = nicer
 CALC = r'''<!doctype html><html><head><title>계산기</title><meta name="addi-icon" content="🧮">
 <style>
@@ -326,6 +334,33 @@ input{padding:6px;border:1px solid var(--addi-border);border-radius:6px}</style>
         time.sleep(0.5)
         shot(pg, "g15d_chart_artifact", [".msg.ai .art-card", "#a-view"])
         pg.click("#a-close")
+        # ── 문서 파일 내보내기: 슬라이드 → Word·Excel·PDF
+        pg.click("#btn-new")
+        pg.fill("#input", "이번 주 업무 내용을 발표 자료로 만들어줘")
+        pg.wait_for_function("document.querySelector('#route-hint').textContent.includes('슬라이드')", timeout=5000)
+        shot(pg, "g35_doc_ask", ["#input", "#route-hint"])
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .doc-card", timeout=15000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.4)
+        card = pg.locator(".msg.ai .doc-card").last
+        shot(pg, "g35b_doc_slides", [".msg.ai .md ol", card.locator(".btn").first, card.locator(".btn.primary")])
+        for i, ask in enumerate(("워드 문서로도 만들어줘", "예산 집행 현황을 엑셀로 줘", "PDF로도 뽑아줘"), 2):
+            pg.fill("#input", ask)
+            pg.keyboard.press("Enter")
+            pg.wait_for_function(f"document.querySelectorAll('.msg.ai .doc-card').length === {i}", timeout=15000)
+            pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.4)
+        pg.locator(".msg.ai .doc-card").last.scroll_into_view_if_needed()
+        cards = pg.locator(".msg.ai .doc-card")
+        shot(pg, "g35c_doc_formats", [cards.nth(2), cards.nth(3)])
+        pg.fill("#input", "/")
+        pg.wait_for_selector("#slash-menu:not([hidden]) .slash-item")
+        items = pg.locator("#slash-menu .slash-item")
+        shot(pg, "g35d_doc_slash", [items.filter(has_text="슬라이드"), items.filter(has_text="워드"),
+                                    items.filter(has_text="엑셀"), items.filter(has_text="PDF")])
+        pg.fill("#input", "")
+        # 실제로 만든 파일 모습(g35e)은 tests/guide_doc_files.py로 그린다(LibreOffice 필요)
         # ── 수식 답변 · 화면 넓게 보기
         pg.click("#btn-new")
         pg.fill("#input", "근의 공식 알려줘")

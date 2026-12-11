@@ -861,6 +861,10 @@ def build_xlsx(md: str) -> tuple[bytes, list[str]]:
             row += 1
         for ci, w in widths.items():
             ws.column_dimensions[get_column_letter(ci)].width = max(8, w)
+        ws.page_setup.orientation = "landscape"     # 인쇄: 표와 차트가 한 쪽 너비에 들어가게
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     wb.properties.title = title
     wb.properties.creator = "ADDi+"
     buf = io.BytesIO()
@@ -907,8 +911,10 @@ def _pdf_fonts() -> tuple[str, str]:
 
 def build_pdf(md: str) -> tuple[bytes, list[str]]:
     """마크다운 원고 → (A4 PDF 바이트, 제목 목록). 한글 글꼴(맑은 고딕)을 넣는다."""
+    import logging
     from fpdf import FPDF
     from fpdf.fonts import FontFace
+    logging.getLogger("fontTools.subset").setLevel(logging.ERROR)    # 'MERG NOT subset' 같은 글꼴 경고 숨김
 
     reg, bold = _pdf_fonts()
 
