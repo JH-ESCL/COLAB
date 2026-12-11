@@ -81,20 +81,27 @@ def main():
         log("저장 창이 떴습니다. 제목:", title)
         time.sleep(1.0)
         shot("save_dialog.png")
-        # 파일 이름 칸에 경로를 넣고 저장
+        # 파일 이름 칸에 경로를 넣고 저장 버튼
+        from pywinauto import Desktop
         from pywinauto.keyboard import send_keys
-        dlg.set_focus()
+        spec = Desktop(backend="win32").window(handle=dlg.handle)
+        spec.set_focus()
         time.sleep(0.3)
         try:
-            edit = dlg.child_window(class_name="Edit", found_index=0)
+            edit = spec.child_window(class_name="Edit", found_index=0)
             log("기본 파일 이름:", edit.window_text())
             edit.set_edit_text(str(target))
+            time.sleep(0.3)
+            btn = spec.child_window(title_re=r"^(&Save|Save|저장\(&S\)|저장)$", class_name="Button")
+            btn.click()
+            log("저장 버튼을 눌렀습니다.")
         except Exception as e:  # noqa: BLE001
             log("이름 칸 직접 입력 실패, 키보드로 입력:", e)
+            send_keys("%n")
             send_keys("^a")
             send_keys(str(target).replace("{", "{{}").replace("}", "{}}"), with_spaces=True)
-        time.sleep(0.3)
-        send_keys("{ENTER}")
+            time.sleep(0.3)
+            send_keys("{ENTER}")
         for _ in range(40):
             if target.exists():
                 break
