@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADDi+</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" id="hlcss" href="/vendor/hl-light.css">
+<script>window.ADDI_TOKEN = "{{TOKEN}}";</script>
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
+<script src="/vendor/highlight.min.js"></script>
+<link rel="stylesheet" href="/vendor/katex.min.css">
+<script src="/vendor/katex.min.js"></script>
+</head>
+<body>
+<div id="shell">
+  <!-- 왼쪽 탭 레일 -->
+  <nav id="rail">
+    <div class="brand" title="ADDi+">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+        <defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#6d5efc"/><stop offset="1" stop-color="#2fb4ff"/></linearGradient></defs>
+        <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#bg1)"/>
+        <path d="M9 22 L14.5 9 h3 L23 22 h-3.2 l-1.2-3.1 h-5.2 L12.2 22 Z M14.4 16.4 h3.2 L16 12.1 Z" fill="#fff"/>
+        <path d="M24.5 6.2 v4.6 M22.2 8.5 h4.6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div id="tabs"></div>
+    <div class="rail-bottom">
+      <button class="rail-btn" id="btn-addapp" title="앱 추가">＋</button>
+      <button class="rail-btn" id="btn-theme" title="화면 모드"></button>
+      <button class="rail-btn" id="btn-settings" title="설정">⚙</button>
+    </div>
+  </nav>
+
+  <main id="views">
+    <!-- 대화 탭 -->
+    <section class="view" data-view="chat">
+      <div class="side-scrim"></div>
+      <aside class="side">
+        <button class="btn primary wide" id="btn-new">＋ 새 대화</button>
+        <input class="search" id="conv-search" placeholder="대화 검색">
+        <div id="conv-list"></div>
+        <div class="side-foot">
+          <span id="conn-dot" class="dot"></span><span id="conn-text">연결 확인 중…</span>
+        </div>
+      </aside>
+      <div class="chat">
+        <header class="chat-head">
+          <button class="icon-btn side-toggle" title="목록 접기/펴기 (Ctrl+B)" aria-label="목록 접기/펴기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.6"/></svg></button>
+          <button class="icon-btn wide-toggle" title="내용 넓게 보기 (Ctrl+Shift+B)" aria-label="넓게 보기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2.5 10h15M5.5 7l-3 3 3 3M14.5 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="chat-title" id="chat-title">새 대화</div>
+          <div class="spacer"></div>
+          <span class="mcp-badge" id="mcp-badge" hidden title="연결된 MCP 도구"></span>
+          <button class="btn incog-btn" id="btn-incog" title="시크릿 대화: 기록이 남지 않습니다">🕶 시크릿</button>
+          <select id="model-pick" title="모델"></select>
+        </header>
+        <div class="incog-banner" id="incog-banner" hidden>🕶 <b>시크릿 대화</b> — 이 대화는 목록·기록에 저장되지 않으며, 나가면 첨부 파일까지 모두 지워집니다.</div>
+        <div id="scroll">
+          <div id="empty" class="empty">
+            <div class="hello">무엇을 도와드릴까요?</div>
+            <div class="hint">질문하거나, 파일·이미지를 끌어다 놓거나, “고양이 그림 그려줘”처럼 요청해 보세요.</div>
+            <div class="chips" id="chips"></div>
+          </div>
+          <div id="msgs"></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer" id="composer">
+            <div id="attach-list"></div>
+            <textarea id="input" rows="1" placeholder="ADDi+에게 물어보기  (Enter 보내기 · Shift+Enter 줄바꿈)"></textarea>
+            <div class="composer-bar">
+              <button class="icon-btn" id="btn-attach" title="파일 첨부">📎</button>
+              <input type="file" id="file-input" multiple hidden>
+              <span class="muted small" id="route-hint"></span>
+              <div class="spacer"></div>
+              <button class="send" id="btn-send" title="보내기">↑</button>
+              <button class="send stop" id="btn-stop" title="멈추기" hidden>■</button>
+            </div>
+          </div>
+          <div class="foot-note">AI 답변은 틀릴 수 있습니다. 중요한 내용은 확인하세요.</div>
+        </div>
+      </div>
+      <!-- 아티팩트: 대화에서 만든 앱·페이지·차트를 바로 실행해 보여 주는 패널 -->
+      <aside id="a-panel" class="panel art-panel" hidden>
+        <div class="p-resize" id="a-resize" title="끌어서 너비 조절"></div>
+        <div class="p-head">
+          <span class="a-ico" id="a-ico">🧩</span>
+          <div class="a-title"><b id="a-name"></b><span class="muted small" id="a-ver"></span></div>
+          <div class="spacer"></div>
+          <div class="seg2" id="a-seg"><button data-a="view" class="on">미리보기</button><button data-a="code">코드</button></div>
+          <button class="icon-btn" id="a-copy" title="코드 복사">⧉</button>
+          <button class="icon-btn" id="a-save" title="다운로드 폴더에 HTML로 저장">⤓</button>
+          <button class="icon-btn" id="a-reload" title="처음부터 다시 실행">⟳</button>
+          <button class="btn small-btn primary" id="a-add" title="이 아티팩트를 왼쪽 탭에 앱으로 추가">＋ 탭에 추가</button>
+          <button class="icon-btn" id="a-close" title="닫기">✕</button>
+        </div>
+        <div id="a-view" class="p-body"></div>
+        <div id="a-code" class="p-body" hidden><pre class="pv-code"><code class="language-html"></code></pre></div>
+      </aside>
+    </section>
+
+    <!-- 코딩 탭 -->
+    <section class="view" data-view="code">
+      <div class="side-scrim"></div>
+      <aside class="side">
+        <button class="btn primary wide" id="c-new">＋ 새 작업</button>
+        <input class="search" id="c-search" placeholder="작업 검색">
+        <div id="c-list"></div>
+        <div class="side-foot" id="c-py" title="명령 실행에 쓰는 Python"></div>
+      </aside>
+      <div class="chat code">
+        <header class="chat-head">
+          <button class="icon-btn side-toggle" title="목록 접기/펴기 (Ctrl+B)" aria-label="목록 접기/펴기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.6"/></svg></button>
+          <button class="icon-btn wide-toggle" title="내용 넓게 보기 (Ctrl+Shift+B)" aria-label="넓게 보기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2.5 10h15M5.5 7l-3 3 3 3M14.5 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="ws-chip" id="c-ws" title="탐색기로 열기" hidden>📁 <span></span></button>
+          <div class="chat-title" id="c-title">코딩</div>
+          <div class="spacer"></div>
+          <select id="c-mode" title="권한">
+            <option value="ask">매번 묻기</option>
+            <option value="edits">파일 수정은 자동</option>
+            <option value="auto">모두 자동</option>
+          </select>
+          <select id="c-model" title="모델"></select>
+          <button class="btn small-btn" id="c-panel-btn" title="미리보기·파일·터미널" hidden>🖥 미리보기</button>
+        </header>
+        <div id="c-scroll">
+          <div id="c-empty" class="empty">
+            <div class="hello">무엇을 만들까요?</div>
+            <div class="hint">작업 폴더를 고르면 AI가 그 폴더의 파일을 읽고, 고치고, 명령을 실행합니다.<br>
+              파일을 바꾸거나 명령을 실행하기 전에는 먼저 물어봅니다.</div>
+            <div class="row" style="justify-content:center;margin-top:20px">
+              <button class="btn primary" id="c-pick">📁 작업 폴더 고르기</button>
+            </div>
+            <div class="row" style="justify-content:center;margin-top:8px">
+              <input id="c-path" class="path-in" placeholder="또는 폴더 경로 붙여넣기 (예: C:\work\my-project)">
+              <button class="btn" id="c-path-go">열기</button>
+            </div>
+            <div id="c-recent"></div>
+          </div>
+          <div id="c-msgs"></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer" id="c-composer">
+            <textarea id="c-input" rows="1" placeholder="할 일을 적으세요  (예: 이 프로젝트 구조 설명해 줘 / 엑셀 합치는 파이썬 스크립트 만들어 줘)"></textarea>
+            <div class="composer-bar">
+              <span class="muted small" id="c-hint"></span>
+              <div class="spacer"></div>
+              <button class="send" id="c-send" title="보내기">↑</button>
+              <button class="send stop" id="c-stop" title="멈추기" hidden>■</button>
+            </div>
+          </div>
+          <div class="foot-note">AI가 만든 코드는 실행 전에 확인하세요. 변경은 작업마다 ‘되돌리기’로 취소할 수 있습니다.</div>
+        </div>
+      </div>
+      <aside id="c-panel" class="panel" hidden>
+        <div class="p-resize" id="p-resize" title="끌어서 너비 조절"></div>
+        <div class="p-head">
+          <div class="seg2"><button data-p="view" class="on">미리보기</button><button data-p="files">파일</button></div>
+          <span id="p-name" class="p-name"></span>
+          <div class="spacer"></div>
+          <button class="btn small-btn primary" id="p-run" hidden>▶ 실행</button>
+          <button class="icon-btn" id="p-reload" title="새로고침">⟳</button>
+          <button class="icon-btn" id="p-open" title="기본 프로그램으로 열기">↗</button>
+          <button class="icon-btn" id="p-close" title="닫기">✕</button>
+        </div>
+        <div id="p-view" class="p-body"><div class="p-empty">AI가 만든 결과물(HTML·그림·차트·표·문서)이 여기에 나타납니다.<br>‘파일’에서 골라 볼 수도 있습니다.</div></div>
+        <div id="p-files" class="p-body" hidden>
+          <input class="search" id="p-filter" placeholder="파일 이름으로 찾기">
+          <div id="p-list"></div>
+        </div>
+        <div class="term">
+          <div class="t-head"><span>🖥 터미널</span><span class="muted small" id="t-status"></span><div class="spacer"></div>
+            <button class="icon-btn" id="t-clear" title="지우기">⌫</button><button class="icon-btn" id="t-toggle" title="접기/펴기">▾</button></div>
+          <pre id="t-out" class="t-out"></pre>
+          <div class="t-row"><span class="t-prompt">&gt;</span><input id="t-in" placeholder="명령 실행 (예: python main.py, dir, git status)">
+            <button class="btn small-btn" id="t-go">실행</button><button class="btn small-btn" id="t-stop" hidden>■ 멈춤</button></div>
+        </div>
+      </aside>
+    </section>
+
+    <div id="app-views"></div>
+  </main>
+</div>
+
+<!-- 설정 -->
+<div class="modal" id="settings" hidden>
+  <div class="dialog wide">
+    <header><h2>설정</h2><button class="icon-btn close" data-close>✕</button></header>
+    <div class="tabs-h">
+      <button class="th on" data-sec="conn">연결·모델</button>
+      <button class="th" data-sec="apps">앱 관리</button>
+      <button class="th" data-sec="mcp">MCP·플러그인</button>
+      <button class="th" data-sec="py">Python 라이브러리</button>
+      <button class="th" data-sec="about">정보</button>
+    </div>
+    <div class="sec" data-sec="conn">
+      <label>LLM 서버 주소</label>
+      <div class="row"><input id="s-url" placeholder="http://llm.add.ai"><button class="btn primary" id="s-connect">연결</button></div>
+      <label>API Key <span class="muted">(필요한 서버만)</span></label>
+      <input id="s-key" type="password" placeholder="비워 두면 키 없이 연결">
+      <label class="check"><input type="checkbox" id="s-savekey"> 이 PC에 API Key 저장</label>
+      <div id="s-status" class="status-box"></div>
+      <div id="s-roles"></div>
+      <label>컨텍스트 길이 <span class="muted">(0 = 서버 기본값)</span></label>
+      <input id="s-ctx" type="number" min="0" step="1024">
+      <label class="check"><input type="checkbox" id="s-suggest" checked> 답변이 끝나면 입력창에 다음 질문 추천 (Tab으로 채우기)</label>
+      <div class="row end">
+        <button class="btn" id="s-probe">서버 진단</button>
+        <button class="btn" id="s-probe-full" title="OCR·그림 그리기까지 실제로 시험(시간이 걸림)">전체 진단</button>
+        <button class="btn primary" id="s-save">저장</button>
+      </div>
+      <div id="s-probe-out"></div>
+    </div>
+    <div class="sec" data-sec="apps" hidden>
+      <p class="muted">HTML 파일 하나로 된 앱을 탭으로 추가할 수 있습니다. 앱 안에서는 <code>addi.chat()</code>으로 사내 모델을 쓸 수 있습니다.</p>
+      <div id="app-list"></div>
+      <div class="row end"><button class="btn primary" id="s-addapp">＋ 앱 추가 (.html · .zip)</button></div>
+      <h3 class="sub-h" id="share-h">공유 앱 모음</h3>
+      <p class="muted">팀이 함께 쓰는 폴더(사내 파일 서버 등)를 정하면, 거기 올라온 앱을 바로 설치하고 새 버전이 나오면 알려 줍니다.
+        내 앱은 앱 목록의 <b>📤</b> → ‘공유 폴더에 올리기’로 게시합니다.</p>
+      <label>공유 폴더</label>
+      <div class="row"><input id="share-dir" placeholder="예: \\파일서버\공유\ADDi-apps"><button class="btn" id="share-pick">폴더 고르기…</button><button class="btn primary" id="share-save">저장</button></div>
+      <div class="row"><input id="share-q" placeholder="공유 앱 검색" hidden><div class="spacer"></div><button class="btn" id="share-refresh" hidden>↻ 새로 고침</button></div>
+      <div id="share-list"></div>
+    </div>
+    <div class="sec" data-sec="mcp" hidden>
+      <p class="muted">MCP 서버를 붙이면 대화·코딩 탭의 AI가 그 도구(파일, DB, 사내 시스템, 검색 등)를 쓸 수 있습니다.
+        AI가 도구를 쓸 때마다 허용 여부를 묻습니다(서버별로 ‘자동 허용’ 가능).</p>
+      <div id="mcp-warn"></div>
+      <h3 class="sub-h">추천 MCP <span class="muted small">— 눌러서 필요한 것만 입력하면 바로 연결</span></h3>
+      <div id="mcp-catalog" class="cat-grid"></div>
+      <div id="cat-form" class="cat-form" hidden></div>
+      <h3 class="sub-h">연결한 서버</h3>
+      <div id="mcp-list"></div>
+      <details class="mcp-add" id="mcp-add">
+        <summary>＋ MCP 서버 추가</summary>
+        <div class="seg" id="mcp-kind">
+          <button class="on" data-k="json">붙여넣기 (아무 형식)</button><button data-k="stdio">명령 실행형</button><button data-k="http">URL형</button><button data-k="matlab">MATLAB·Simulink</button>
+        </div>
+        <div data-k="json">
+          <label>MCP 서버 안내 페이지에 있는 설정을 <b>그대로</b> 붙여 넣으세요 <span class="muted">— Claude Desktop·VS Code·Cursor JSON, <code>npx …</code>/<code>uvx …</code> 명령, <code>claude mcp add …</code>, 서버 주소(URL) 모두 됩니다</span></label>
+          <textarea id="mcp-json" rows="6" spellcheck="false" placeholder='예)  npx -y @modelcontextprotocol/server-filesystem C:\Users\나\Documents
+예)  claude mcp add --transport http wiki http://사내서버:8080/mcp
+예)  { "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] } } }'></textarea>
+          <div id="mcp-preview" class="muted small"></div>
+        </div>
+        <div data-k="stdio" hidden>
+          <label>이름</label><input id="mcp-name-s" placeholder="예: files">
+          <label>명령</label><input id="mcp-cmd" placeholder="npx · uvx · python · node · 실행 파일 경로">
+          <label>인자 <span class="muted">(한 줄에 하나)</span></label><textarea id="mcp-args" rows="3" spellcheck="false" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\Work"></textarea>
+          <label>환경 변수 <span class="muted">(KEY=값, 한 줄에 하나)</span></label><textarea id="mcp-env" rows="2" spellcheck="false"></textarea>
+        </div>
+        <div data-k="http" hidden>
+          <label>이름</label><input id="mcp-name-h" placeholder="예: wiki">
+          <label>주소 (Streamable HTTP)</label><input id="mcp-url" placeholder="http://사내서버:8080/mcp">
+          <label>헤더 <span class="muted">(이름: 값, 한 줄에 하나 — 예: Authorization: Bearer …)</span></label><textarea id="mcp-headers" rows="2" spellcheck="false"></textarea>
+        </div>
+        <div data-k="matlab" hidden>
+          <div id="ml-detect" class="status-box">찾는 중…</div>
+          <label>MATLAB MCP Server 실행 파일</label><input id="ml-server" placeholder="…\MathWorks\Agentic Toolkits\v1\bin\matlab-mcp-server.exe">
+          <label>MATLAB 사용 방식</label>
+          <select id="ml-session"><option value="auto">새 MATLAB을 띄워서 사용</option><option value="existing">이미 열린 MATLAB에 붙기 (MATLAB에서 shareMATLABSession 실행)</option></select>
+          <div id="ml-new">
+            <label>MATLAB 버전</label><select id="ml-root"></select>
+            <label>시작 폴더 <span class="muted">(Simulink 모델이 있는 폴더, 선택)</span></label><input id="ml-work" placeholder="C:\Users\나\MyProject">
+            <label>MATLAB 창</label><select id="ml-display"><option value="desktop">보이기 (desktop)</option><option value="nodesktop">숨기기 (nodesktop)</option></select>
+          </div>
+          <label>툴킷</label><div id="ml-kits" class="muted small">—</div>
+        </div>
+        <div id="mcp-test-out"></div>
+        <div class="row end"><button class="btn" id="mcp-test">시험 연결</button><button class="btn primary" id="mcp-save">추가하고 연결</button></div>
+      </details>
+      <h3 class="sub-h">플러그인</h3>
+      <p class="muted">플러그인(.zip)은 MCP 서버·HTML 앱·/명령·지침을 한 번에 설치합니다. 안에 <code>plugin.json</code>이 있어야 합니다.</p>
+      <div id="plugin-list"></div>
+      <div class="row end"><input type="file" id="plugin-file" accept=".zip" hidden><button class="btn primary" id="plugin-install">＋ 플러그인 설치 (.zip)</button></div>
+    </div>
+    <div class="sec" data-sec="py" hidden>
+      <p class="muted">코딩 탭에서 실행하는 파이썬 코드에 외부 라이브러리(numpy, pandas, requests…)를 추가합니다.
+        설치한 라이브러리는 아래 폴더 한 곳에 모이고, ADDi+ 내장 파이썬이든 PC의 파이썬이든 바로 <code>import</code>됩니다.</p>
+      <div id="py-status" class="status-box"></div>
+      <label>설치할 라이브러리 <span class="muted">(띄어쓰기로 여러 개 · 버전 지정 가능: <code>pandas==2.2.3</code> · .whl 파일 경로도 됨)</span></label>
+      <div class="row"><input id="py-pkgs" placeholder="예: numpy pandas openpyxl"><button class="btn primary" id="py-install">설치</button></div>
+      <details class="py-adv">
+        <summary>사내망·오프라인 설치 설정</summary>
+        <label>wheel(.whl) 폴더 <span class="muted">— 인터넷이 막힌 PC: 다른 PC에서 받은 .whl 파일을 모아 둔 폴더(공유 폴더 가능)</span></label>
+        <div class="row"><input id="py-links" placeholder="예: \\파일서버\공유\python-wheels"><button class="btn" id="py-links-pick">폴더 고르기…</button></div>
+        <label>사내 PyPI 미러 주소 <span class="muted">— 비우면 pypi.org (wheel 폴더만 있으면 그 폴더에서만 찾음)</span></label>
+        <input id="py-index" placeholder="예: http://nexus.company/repository/pypi/simple">
+        <p class="muted small">wheel 받는 법(인터넷 되는 PC): <code>pip download 이름 -d 폴더 --only-binary=:all: --platform win_amd64 --python-version <span id="py-ver">3.12</span></code></p>
+      </details>
+      <pre id="py-log" class="py-log" hidden></pre>
+      <h3 class="sub-h">설치된 라이브러리 <span class="muted small" id="py-count"></span></h3>
+      <div id="py-list"></div>
+      <div class="row end"><button class="btn" id="py-open">📁 폴더 열기</button><button class="btn" id="py-refresh">↻ 새로 고침</button></div>
+    </div>
+    <div class="sec" data-sec="about" hidden>
+      <div class="about">
+        <div class="about-name">ADDi+ <span id="ver"></span></div>
+        <div>사내 LLM 통합 도우미</div>
+        <div class="muted">제작: <b>송지훈 연구원</b></div>
+        <div class="muted small" id="home-path"></div>
+        <div id="win-note" class="status-box" hidden style="margin-top:10px"><span id="win-note-txt"></span>
+          <button class="btn" id="win-retry" style="margin-left:8px">앱 창으로 다시 시도</button>
+          <div class="muted small">문제가 계속되면 데이터 폴더의 <code>logs\startup.log</code> 파일을 보내 주세요.</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 앱 추가 -->
+<div class="modal" id="addapp" hidden>
+  <div class="dialog">
+    <header><h2>HTML 앱 추가</h2><button class="icon-btn close" data-close>✕</button></header>
+    <div class="drop" id="app-drop">앱 파일(.html 또는 .zip)을 끌어다 놓거나 <u>클릭해서 선택</u></div>
+    <input type="file" id="app-file" accept=".html,.htm,.zip" hidden>
+    <div class="muted small"><a href="#" id="app-goto-share">공유 앱 모음에서 설치하기 →</a></div>
+    <label>이름</label><input id="app-name" maxlength="30">
+    <label>아이콘 <span class="muted">(이모지 하나)</span></label>
+    <div class="row"><input id="app-icon" maxlength="4" value="🧩" class="icon-in">
+      <div class="emoji-pick" id="emoji-pick"></div></div>
+    <div class="row end"><button class="btn" data-close>취소</button><button class="btn primary" id="app-save" disabled>추가</button></div>
+  </div>
+</div>
+
+<!-- 공유 폴더에 올리기 -->
+<div class="modal" id="publish" hidden>
+  <div class="dialog">
+    <header><h2>공유 폴더에 올리기</h2><button class="icon-btn close" data-close>✕</button></header>
+    <div class="pub-app" id="pub-app"></div>
+    <label>설명 <span class="muted">(무엇을 하는 앱인지 한두 줄)</span></label>
+    <textarea id="pub-desc" rows="3" maxlength="300"></textarea>
+    <label>버전</label><input id="pub-ver" placeholder="비워 두면 자동으로 올림">
+    <div id="pub-req" class="muted small"></div>
+    <div class="row end"><button class="btn" data-close>취소</button><button class="btn primary" id="pub-go">올리기</button></div>
+  </div>
+</div>
+
+<div class="slash-menu" id="slash-menu" hidden></div>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+<script src="/static/code.js"></script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+name: Build ADDi+ exe
+
+on:
+  push:
+    paths:
+      - "addi_plus/**"
+      - ".github/workflows/build-addi-plus-exe.yml"
+  pull_request:
+    paths:
+      - "addi_plus/**"
+      - ".github/workflows/build-addi-plus-exe.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: addi_plus
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: API tests (fake LLM server)
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prefetch npm MCP servers
+        run: npm cache add @modelcontextprotocol/server-filesystem@2.4.2 @modelcontextprotocol/server-everything@2.4.1
+
+      - name: Real npm MCP servers via npx (stdio + Streamable HTTP)
+        env:
+          ADDI_NPM_MCP: "1"
+        run: python -m unittest tests.test_npm_mcp -v
+
+      - name: Build exe (Python + web UI bundled, runs without installing anything)
+        run: python -m PyInstaller --onefile --windowed --name ADDiPlus --version-file version_info.txt --icon assets/icon.ico --add-data "web;web" --add-data "builtin_apps;builtin_apps" --add-data "assets/icon.png;assets" --collect-all webview --collect-all pip --collect-data pptx --collect-data docx --collect-data fpdf --hidden-import docgen --hidden-import clr --hidden-import pylibs main.py
+
+      - name: Self-test the exe (server + UI files inside the bundle)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "smoke test did not exit" }
+          if ($p.ExitCode -ne 0) { throw "smoke test failed with code $($p.ExitCode)" }
+          Set-Content "$env:RUNNER_TEMP\hello.py" "import sys, json; open(sys.argv[1], 'w').write(json.dumps({'ok': True, 'py': sys.version}))"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "$env:RUNNER_TEMP\hello.py", "$env:RUNNER_TEMP\out.json" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "run-python did not exit" }
+          Get-Content "$env:RUNNER_TEMP\out.json"
+          # 코딩 탭이 쓰는 방식: 표준 출력을 파이프로 받아오기
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "-c", "`"print('stdout-ok', 1+1)`"" -RedirectStandardOutput "$env:RUNNER_TEMP\so.txt" -PassThru -Wait
+          $so = Get-Content "$env:RUNNER_TEMP\so.txt" -Raw
+          Write-Output "stdout: $so"
+          if ($so -notmatch "stdout-ok 2") { throw "run-python stdout not captured" }
+          # 내장 pip: 인터넷 없이 .whl 폴더에서 설치 → import, sys.executable 재호출도 파이썬으로 동작
+          $env:ADDI_HOME = "$env:RUNNER_TEMP\addihome"
+          python tests\test_pylibs.py --make-wheel "$env:RUNNER_TEMP\whl"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "-m", "pip", "install", "addi_hello", "--no-index", "--find-links", "$env:RUNNER_TEMP\whl" -RedirectStandardOutput "$env:RUNNER_TEMP\pip.txt" -RedirectStandardError "$env:RUNNER_TEMP\pip_err.txt" -PassThru -Wait
+          Get-Content "$env:RUNNER_TEMP\pip.txt", "$env:RUNNER_TEMP\pip_err.txt"
+          if ($p.ExitCode -ne 0) { throw "bundled pip install failed ($($p.ExitCode))" }
+          Set-Content "$env:RUNNER_TEMP\usewhl.py" "import addi_hello, subprocess, sys; print(addi_hello.hi()); print('child', subprocess.run([sys.executable, '-c', 'print(40+2)'], capture_output=True, text=True).stdout.strip())"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -ArgumentList "--run-python", "$env:RUNNER_TEMP\usewhl.py" -RedirectStandardOutput "$env:RUNNER_TEMP\use.txt" -PassThru -Wait
+          $so = Get-Content "$env:RUNNER_TEMP\use.txt" -Raw
+          Write-Output "use: $so"
+          if ($so -notmatch "hello from addi_hello") { throw "installed wheel not importable" }
+          if ($so -notmatch "child 42") { throw "sys.executable re-run did not act as python" }
+
+      - name: Try the app window (WebView2) and show startup log
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:ADDI_HOME = "$env:RUNNER_TEMP\addiwin"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -PassThru
+          Start-Sleep -Seconds 45
+          Get-Content "$env:ADDI_HOME\logs\startup.log"
+          Get-Process ADDiPlus -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Check the Save As dialog for app downloads (real window)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pywinauto pillow
+          python tests\win_save_dialog.py dist\ADDiPlus.exe "$env:RUNNER_TEMP\dlgcheck"
+          Get-Process ADDiPlus -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: save-dialog-check
+          path: ${{ runner.temp }}/dlgcheck
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ADDiPlus-windows
+          path: addi_plus/dist/ADDiPlus.exe
+
+      - name: Publish to release "addi-plus-latest"
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=addi-plus-latest
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "ADDi+ (latest build)" \
+              --notes "사내 LLM 통합 도우미 ADDi+의 Windows 실행 파일입니다. ADDiPlus.exe를 내려받아 실행하세요. 제작: SJH"
+          fi
+          gh release upload "$TAG" dist/ADDiPlus.exe -R "$GITHUB_REPOSITORY" --clobber
+          echo "Download: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ADDiPlus.exe"
