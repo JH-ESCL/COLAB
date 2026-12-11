@@ -1,0 +1,136 @@
+{
+  "input": "/home/user/COLAB/multiphysics/examples/wing_pylon",
+  "step_file": "/home/user/COLAB/multiphysics/examples/wing_pylon/pylon.step",
+  "unit": "mm",
+  "mesh": {
+    "nodes": 65525,
+    "elements": 32597,
+    "element_type": "tet10",
+    "size": 8.0,
+    "dof": 196575,
+    "volumes": [
+      1
+    ],
+    "surfaces": 14
+  },
+  "mass_kg": 15.690579999999999,
+  "materials": [
+    {
+      "name": "s275",
+      "E": 210000000000.0,
+      "nu": 0.3,
+      "density": 7850.0,
+      "yield_strength": 275000000.0
+    }
+  ],
+  "constraints": [
+    {
+      "name": "base",
+      "type": "fixed",
+      "surfaces": [
+        5
+      ]
+    }
+  ],
+  "loads": [
+    {
+      "name": "joint_force",
+      "type": "force",
+      "time": {
+        "type": "constant"
+      },
+      "resultant_N": [
+        -52.10676108145795,
+        0.000840331887020315,
+        792.3031096650269
+      ],
+      "area_m2": 0.002104,
+      "total_N": [
+        -52.106761081458046,
+        0.0008403318870203143,
+        792.3031096650262
+      ],
+      "surfaces": [
+        3
+      ]
+    },
+    {
+      "name": "joint_moment",
+      "type": "moment",
+      "time": {
+        "type": "constant"
+      },
+      "resultant_N": [
+        1.28593245058457e-11,
+        -1.060807231008437e-14,
+        7.72715225139109e-13
+      ],
+      "center_m": [
+        -1.4507505600674562e-17,
+        -3.780105318297225e-19,
+        -0.04999999999999979
+      ],
+      "moment_Nm": [
+        -0.031382875676508236,
+        -105.17854852129679,
+        -2.1333431195407837e-06
+      ],
+      "surfaces": [
+        3
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "name": "interface",
+      "node": 10694,
+      "point": [
+        8.326672684688674e-14,
+        0.0,
+        -50.0
+      ],
+      "distance": 6.658669920647331e-14
+    }
+  ],
+  "static": {
+    "load_multipliers": [
+      1.0,
+      1.0
+    ],
+    "safety_factor": {
+      "s275": {
+        "yield_MPa": 275.0,
+        "max_von_mises_MPa": 3.442707323741182,
+        "safety_factor": 79.87899468060449
+      }
+    },
+    "max_displacement": 0.08232121291530371,
+    "max_disp_node": 10,
+    "max_disp_location": [
+      50.0,
+      50.0,
+      -50.0
+    ],
+    "max_von_mises_MPa": 3.442707323741182,
+    "max_vm_node": 1182,
+    "max_vm_location": [
+      46.0,
+      -50.0,
+      -1000.0
+    ],
+    "reactions_N": {
+      "base": [
+        52.10676103133308,
+        -0.0008403314646576732,
+        -792.3031096676398
+      ]
+    },
+    "probes": {
+      "interface": [
+        -0.08129972821076985,
+        5.195389229403448e-05,
+        0.0017004258119932521
+      ]
+    }
+  }
+}

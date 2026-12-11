@@ -1,0 +1,78 @@
+# 연동 해석 예제: 피치 힌지로 H형강 기둥 위에 달린 날개가 1-cosine 돌풍을 받을 때
+#
+#   공력   : NACA 0012 날개 (시위 800 mm, 스팬 3200 mm), V0 = 30 m/s, α = 6°  → 힌지 기준 힘·모멘트
+#   동역학 : 날개(강체) — 피치 힌지(revolute, y축) + 비틀림 스프링 — 지면(기둥 꼭대기)
+#            돌풍 V = 30 → 40 → 30 m/s (0.1~0.25 s) 동안의 피치 진동과 힌지 반력
+#   구조   : H-100x100x6x8 기둥 (높이 950 mm, 바닥 고정), 임계 시각의 힌지 반력을 꼭대기 면에 정적 하중으로
+#
+# 형상 만들기:  python make_geometry.py      실행:  python ../../run_coupled.py wing_pylon.yaml
+# 좌표 (모든 단계 공통 축): x = 앞→뒤(유동 방향), y = 오른쪽 날개, z = 위.  MBD·구조 길이 단위 mm.
+
+name: wing_pylon_gust
+
+aero:                                   # aero_analysis 입력 (run_aero.py 와 같은 형식; 파일 경로를 줘도 됨)
+  roi: total                            # 이 영역의 합력을 MBD 로 넘김
+  input:
+    geometry:
+      step_file: wing.step              # 단위 mm → auto 로 m 변환
+      mesh: {size_min: 0.004, size_max: 0.08, curvature_points: 12, max_panels: 3000}
+    flow: {velocity: 30.0, altitude: 0.0, alpha: 6.0}
+    reference: {area: 2.56, chord: 0.8, span: 3.2}   # moment_center 는 연동 작용점(힌지)으로 자동 설정
+    analysis: {body_type: aircraft}
+    output: {plots: [surface, loads], save_panels_csv: false}
+
+mbd:                                    # dynfem mbd 입력 (공력 하중 force/torque 는 자동 추가)
+  input:
+    model:
+      name: pitch_wing
+      units: {length: mm, angle: deg}
+      gravity: [0, 0, -9806.65]
+    geometry: {step_file: wing.step}
+    parts:
+      - {name: wing, volumes: [1], density: 120}     # 속이 빈 복합재 날개 등가 밀도 [kg/m³] → 약 20 kg
+    joints:
+      - {name: hinge, type: revolute, i: wing, j: ground, location: [320, 0, 0], axis: [0, 1, 0]}
+    forces:
+      - {name: pitch_spring, type: torsion_spring, i: wing, j: ground, location: [320, 0, 0],
+         axis: [0, 1, 0], kt: 31440, ct: 25.0}        # N·mm/deg, N·mm·s/deg → 피치 고유진동수 약 8 Hz, 감쇠비 2 %
+    analysis:
+      static: true                      # t=0 정상 공력 하중 + 중력에서 정적 평형 → 이후 돌풍
+      dynamic: {end_time: 0.8, steps: 400, integrator: LSODA}
+    output: {animation: false, vtk: false}
+
+structure:                              # dynfem run 입력 (연결 면 하중은 자동 추가, 정적 해석)
+  solver: dynfem
+  input:
+    geometry: {step_file: pylon.step, unit: mm}
+    mesh: {size: 8, order: 2}
+    materials: [{name: s275}]
+    constraints:
+      - {name: base, type: fixed, where: {plane: {axis: z, value: min}}}
+    output: {vtk: false, animation: false}
+  beam_check:                           # 선택: 외팔보 이론과 비교 (단면 성질은 make_geometry.section_properties)
+    axis: z                             # 기둥 축
+    bending: y                          # 굽힘 모멘트 축 (강축)
+    A: 2104.0                           # mm²
+    I: 3690485.3                        # mm⁴  (Iy, 강축)
+    c: 50.0                             # mm
+    length: 950.0                       # mm
+
+coupling:
+  aero_to_mbd:
+    part: wing                          # 공력 하중을 받는 MBD 부품
+    point: [320, 0, 0]                  # 작용점 [MBD 단위] = 공력 모멘트 기준점 (힌지 위치)
+    frame: ground                       # 하중 방향 고정 (양력은 자유류에 수직). part: 날개 자세를 따라 회전
+    history:                            # 동압 배율 (V(t)/V0)²
+      type: gust_1cos
+      t0: 0.1                           # [s] 돌풍 시작
+      duration: 0.15                    # [s] 피치 모드 주기(0.125 s)에 가까운 돌풍 → 동적 증폭
+      dV: 10.0                          # [m/s] 최대 돌풍 속도 증가
+  mbd_to_structure:
+    joint: hinge                        # 이 조인트의 반력을 구조로
+    structure_side: j                   # 구조 = 조인트의 J 쪽 (ground) → 반력 부호 반대
+    where: {plane: {axis: z, value: max}}   # 구조 모델의 연결 면 (기둥 꼭대기)
+    instants: [max_force, max_moment]   # 임계 시각 (숫자를 주면 그 시각)
+
+output:
+  dir: results
+  dpi: 130

@@ -1,0 +1,206 @@
+{
+  "name": "wing_pylon_gust",
+  "aero": {
+    "roi": "total",
+    "alpha_deg": 6.0,
+    "V0_mps": 30.0,
+    "q0_Pa": 551.2500081559295,
+    "mach": 0.08815906555980654,
+    "CL": 0.39572666612947965,
+    "CD": 0.020656999138900373,
+    "Cm": 0.06979837511950235,
+    "panels": 2898,
+    "reference": {
+      "area": 2.56,
+      "chord": 0.8,
+      "span": 3.2,
+      "moment_center": [
+        0.32,
+        0.0,
+        0.0
+      ]
+    },
+    "application_point_m": [
+      0.32,
+      0.0,
+      0.0
+    ],
+    "F_N": [
+      -29.38240138065237,
+      0.0004728810133540623,
+      558.4373605321975
+    ],
+    "M_Nm": [
+      -0.017636480777178998,
+      78.79957474077963,
+      -0.00015252242346906059
+    ]
+  },
+  "mbd": {
+    "history": "gust_1cos",
+    "joint": "hinge",
+    "length_unit": "mm",
+    "end_time_s": 0.8,
+    "steps": 401,
+    "max_load_factor": 1.7773879458613546,
+    "max_joint_force_N": 794.0146926449012,
+    "max_joint_torque_Nm": 181.14814222937707,
+    "quasi_static_joint_force_N": [
+      -29.382401387482425,
+      0.0004728810132411437,
+      361.6957657025578
+    ],
+    "max_interface_moment_Nm": 122.02291137078232,
+    "dynamic_amplification_force": 0.9955923304971663,
+    "dynamic_amplification_moment": 1.0669761237591056,
+    "verify": {
+      "parts": 1,
+      "equations": 5,
+      "rank": 5,
+      "dof": 1,
+      "gruebler": 1,
+      "redundant": []
+    },
+    "max_constraint_error": 2.458622194723148e-11
+  },
+  "structure": {
+    "length_unit": "mm",
+    "interface_surfaces": [
+      3
+    ],
+    "interface_center": [
+      1.697064970860246e-14,
+      -6.214391948373857e-15,
+      -50.0
+    ],
+    "cases": [
+      {
+        "label": "max_force",
+        "time": 0.17400000000000002,
+        "F_N": [
+          -52.106761081458046,
+          0.0008403318870203143,
+          792.3031096650262
+        ],
+        "M_face_Nm": [
+          -0.031382875676508236,
+          -105.17854852129679,
+          -2.1333431195407837e-06
+        ],
+        "max_von_mises_MPa": 3.442707323741182,
+        "max_vm_location": [
+          46.0,
+          -50.0,
+          -1000.0
+        ],
+        "max_displacement": 0.08232121291530371,
+        "interface_displacement": [
+          -0.08129972821076985,
+          5.195389229403448e-05,
+          0.0017004258119932521
+        ],
+        "reactions_N": {
+          "base": [
+            52.10676103133308,
+            -0.0008403314646576732,
+            -792.3031096676398
+          ]
+        },
+        "safety_factor": {
+          "s275": {
+            "yield_MPa": 275.0,
+            "max_von_mises_MPa": 3.442707323741182,
+            "safety_factor": 79.87899468060449
+          }
+        },
+        "dir": "/home/user/COLAB/multiphysics/examples/wing_pylon/results/structure/max_force",
+        "mesh": {
+          "nodes": 65525,
+          "elements": 32597,
+          "element_type": "tet10",
+          "size": 8.0,
+          "dof": 196575,
+          "volumes": [
+            1
+          ],
+          "surfaces": 14
+        },
+        "beam_check": {
+          "tip_disp": -0.0804559280027311,
+          "sigma_root_MPa": 2.472228876804344,
+          "M_root_Nm": [
+            -0.032181190969177535,
+            -154.67997154868192,
+            -2.1333431195407837e-06
+          ],
+          "direction": "x",
+          "_k": 0
+        }
+      },
+      {
+        "label": "max_moment",
+        "time": 0.158,
+        "F_N": [
+          -48.37357016508605,
+          0.0007903541510635179,
+          743.2418335193126
+        ],
+        "M_face_Nm": [
+          -0.029516416604402722,
+          -122.02290780088363,
+          -2.006465084000101e-06
+        ],
+        "max_von_mises_MPa": 3.658101844166799,
+        "max_vm_location": [
+          46.0,
+          -50.0,
+          -1000.0
+        ],
+        "max_displacement": 0.09064711193115986,
+        "interface_displacement": [
+          -0.08961913527129581,
+          4.885942617176093e-05,
+          0.001595130992420111
+        ],
+        "reactions_N": {
+          "base": [
+            48.37357011009788,
+            -0.0007903537012414752,
+            -743.2418335223651
+          ]
+        },
+        "safety_factor": {
+          "s275": {
+            "yield_MPa": 275.0,
+            "max_von_mises_MPa": 3.658101844166799,
+            "safety_factor": 75.17559972763317
+          }
+        },
+        "dir": "/home/user/COLAB/multiphysics/examples/wing_pylon/results/structure/max_moment",
+        "mesh": {
+          "nodes": 65525,
+          "elements": 32597,
+          "element_type": "tet10",
+          "size": 8.0,
+          "dof": 196575,
+          "volumes": [
+            1
+          ],
+          "surfaces": 14
+        },
+        "beam_check": {
+          "tip_disp": -0.08888700689600183,
+          "sigma_root_MPa": 2.6290744551210943,
+          "M_root_Nm": [
+            -0.030267253047913063,
+            -167.97779945771538,
+            -2.006465084000101e-06
+          ],
+          "direction": "x",
+          "_k": 0
+        }
+      }
+    ]
+  },
+  "elapsed_s": 150.56825804710388
+}
