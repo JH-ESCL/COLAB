@@ -69,6 +69,7 @@ class Core:
         self.lock = threading.Lock()
         self.last_ping = 0.0
         self.window_note = ""   # 앱 창 대신 브라우저로 열린 이유 (main.open_window)
+        self.save_dialog = None   # 앱 창일 때 '다른 이름으로 저장' 창 (이름 → 경로 | "" 실패 | None 취소)
         self.runs: dict[str, agent.Run] = {}
         self.py_env = agent.python_env(self.home)
         self.pip_lock = threading.Lock()
@@ -475,7 +476,7 @@ APP_MAKER = """당신은 ADDi+ 아티팩트 제작 도우미입니다. 사용자
 - 색은 CSS 변수를 쓰세요: var(--addi-bg), var(--addi-surface), var(--addi-subtle), var(--addi-border), var(--addi-text),
   var(--addi-muted), var(--addi-accent), var(--addi-accent-soft), var(--addi-danger). (밝은/어두운 테마가 자동 적용됨)
 - 이 앱은 샌드박스 iframe에서 실행됩니다: localStorage·쿠키·alert/prompt·window.open·fetch 외부 호출은 쓰지 마세요.
-  저장은 await addi.store.set(키, 값) / await addi.store.get(키, 기본값), 알림은 addi.toast(글), 파일 저장은 await addi.saveFile(이름, 내용).
+  저장은 await addi.store.set(키, 값) / await addi.store.get(키, 기본값), 알림은 addi.toast(글), 파일 내려받기(CSV·JSON 내보내기 등)는 await addi.download(내용, "이름.csv", "text/csv") — 사용자가 저장 위치를 고르는 창이 뜹니다.
 - AI가 필요한 기능(요약, 번역, 분류, 글쓰기, 이미지 설명 등)은 ADDi+ SDK의 회사 모델을 쓰세요(이미 window.addi로 들어 있음):
 {sdk}
 - 버그 없이 바로 동작해야 합니다. 빈 화면·자리표시 기능 없이 요청한 기능을 실제로 구현하세요.
@@ -876,6 +877,17 @@ def _test_png() -> bytes:
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+def excel_csv(name: str, data: bytes) -> bytes:
+    """한글이 든 UTF-8 CSV는 엑셀에서 깨지므로 앞에 BOM을 붙인다."""
+    if not name.lower().endswith((".csv", ".tsv")) or data.startswith(b"\xef\xbb\xbf"):
+        return data
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data
+    return b"\xef\xbb\xbf" + data if any(ord(c) > 127 for c in text) else data
+
+
 def save_download(name: str, data: bytes) -> Path:
     """다운로드 폴더에 같은 이름이 있으면 (1), (2)…를 붙여 저장한다."""
     d = Path.home() / "Downloads"
@@ -1138,6 +1150,17 @@ class Handler(BaseHTTPRequestHandler):
                 name, data = f.get("name") or "file", Path(f["path"]).read_bytes() if f else b""
             else:
                 name, data = b.get("name") or "파일.txt", base64.b64decode(b.get("b64") or "")
+            data = excel_csv(name, data)
+            if b.get("ask") and core.save_dialog:
+                try:
+                    path = core.save_dialog(name)
+                except Exception:  # noqa: BLE001 — 창을 못 띄우면 다운로드 폴더에 저장
+                    path = ""
+                if path is None:
+                    return self.json({"cancelled": True})
+                if path:
+                    Path(path).write_bytes(data)
+                    return self.json({"path": str(path)})
             return self.json({"path": str(save_download(name, data))})
         if head == "suggest" and method == "POST":
             b = self.body()

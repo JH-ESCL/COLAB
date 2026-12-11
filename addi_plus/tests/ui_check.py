@@ -245,6 +245,42 @@ def main():
         pg.evaluate("document.querySelector('#art-test').remove()")
         pg.click("#a-close")
 
+        # 앱 안의 다운로드(<a download>, 코드로 만든 blob 링크) → '다른 이름으로 저장' 창으로 저장, 한글 CSV는 BOM
+        dl_dir = Path(tempfile.mkdtemp(prefix="addi_dl_"))
+        asked = []
+        core.save_dialog = lambda name: (asked.append(name), str(dl_dir / name))[1]
+        dl_html = ("<!doctype html><html><head><title>내보내기</title></head><body>"
+                   "<a id=l1 download='결과.csv' href='data:text/csv;charset=utf-8,%EC%9D%B4%EB%A6%84,%EA%B0%92%0A%EA%B0%80,1'>CSV</a>"
+                   "<button id=b onclick=\"const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['x,y\\n1,2'],{type:'text/csv'}));"
+                   "a.download='blob';a.click()\">B</button></body></html>")
+        dl_app = core.apps.add("내보내기", dl_html, "⬇")["id"]
+        pg.evaluate("refreshTabs()")
+        pg.click(f".tab[data-id='{dl_app}']")
+        fr = pg.frame_locator(".view.on iframe")
+        fr.locator("#l1").click()
+        for _ in range(50):
+            if (dl_dir / "결과.csv").exists():
+                break
+            time.sleep(0.1)
+        data = (dl_dir / "결과.csv").read_bytes()
+        assert data.startswith(b"\xef\xbb\xbf") and "이름,값" in data.decode("utf-8-sig"), data
+        fr.locator("#b").click()
+        for _ in range(50):
+            if (dl_dir / "blob.csv").exists():
+                break
+            time.sleep(0.1)
+        assert (dl_dir / "blob.csv").exists(), (asked, list(dl_dir.iterdir()), errors)
+        assert (dl_dir / "blob.csv").read_bytes() == b"x,y\n1,2", asked
+        pg.wait_for_selector("#toast.show:has-text('저장했습니다')")
+        core.save_dialog = lambda name: None                       # 취소 → 저장 안 함
+        fr.locator("#l1").click()
+        time.sleep(0.6)
+        assert len(list(dl_dir.iterdir())) == 2
+        core.save_dialog = None
+        core.apps.remove(dl_app)
+        pg.evaluate("refreshTabs()")
+        pg.click(".tab[data-id=chat]")
+
         # / 명령 메뉴
         pg.fill("#input", "/")
         pg.wait_for_selector("#slash-menu:not([hidden]) .slash-item")

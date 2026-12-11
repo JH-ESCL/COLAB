@@ -191,6 +191,26 @@ def _webview2_folder() -> str:
     return ""
 
 
+def ask_save_path(webview, win, name: str):
+    """'다른 이름으로 저장' 창. 고른 경로, 취소면 None."""
+    safe = "".join("_" if c in '\\/:*?"<>|' else c for c in Path(name).name).strip(" .") or "파일"
+    ext = Path(safe).suffix.lower()
+    types = ((f"{ext[1:].upper()} file (*{ext})", "All files (*.*)") if ext and ext[1:].isalnum() else ("All files (*.*)",))
+    kind = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
+    down = Path.home() / "Downloads"
+    try:
+        r = win.create_file_dialog(kind, directory=str(down if down.is_dir() else Path.home()),
+                                   save_filename=safe, file_types=types)
+    except ValueError:            # 파일 형식 표기를 못 읽는 버전
+        r = win.create_file_dialog(kind, directory=str(down if down.is_dir() else Path.home()), save_filename=safe)
+    if not r:
+        return None
+    p = r if isinstance(r, str) else r[0]
+    if ext and not Path(p).suffix:
+        p += ext
+    return p
+
+
 def open_window(core, url: str, version: str) -> str:
     """앱 창으로 연다. 창이 정상적으로 쓰이다 닫히면 "closed", 브라우저로 바꿔야 하면 "fallback"."""
     home = core.home
@@ -237,6 +257,11 @@ def open_window(core, url: str, version: str) -> str:
                 pass
 
         threading.Thread(target=watch, daemon=True).start()
+        core.save_dialog = lambda name: ask_save_path(webview, win, name)
+        try:
+            webview.settings["ALLOW_DOWNLOADS"] = True     # 그 밖의 다운로드도 WebView2가 받도록
+        except Exception:  # noqa: BLE001
+            pass
         webview.start(private_mode=False, storage_path=str(home / "webview"))
         return "fallback" if state["fallback"] else "closed"
     except Exception as e:  # noqa: BLE001 — WebView2·.NET이 없거나 막혀 있으면 브라우저로

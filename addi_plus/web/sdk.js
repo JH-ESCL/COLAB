@@ -7,6 +7,7 @@
  *   const img = await addi.image("a cute robot");               // {b64, mime} 그림 그리기
  *   await addi.models();  addi.theme;  addi.onTheme(fn);
  *   addi.copy(text);  addi.toast(msg);  await addi.saveFile("이름.txt", 내용);
+ *   await addi.download(내용 또는 Blob, "결과.csv", "text/csv")   // '다른 이름으로 저장' 창 (<a download>도 자동으로 이렇게 저장됨)
  *   await addi.store.set("key", 값);  await addi.store.get("key", 기본값);
  *   addi.imagePart(dataUrl)  → 비전 모델용 메시지 조각
  *
@@ -98,4 +99,51 @@
   };
   window.addi = addi;
   call("theme").then(applyTheme, function () {});
+
+  /* 다운로드 가로채기: 앱 창(WebView2)·격리된 iframe에서는 브라우저 다운로드가 막히므로
+     <a download>·blob:·data: 링크로 받는 파일을 ADDi+가 '다른 이름으로 저장' 창으로 저장한다. */
+  var EXT = { "text/csv": ".csv", "application/json": ".json", "text/plain": ".txt", "text/html": ".html",
+              "image/png": ".png", "image/jpeg": ".jpg", "image/svg+xml": ".svg", "application/pdf": ".pdf",
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx" };
+  function isFileUrl(href) { return /^(blob:|data:)/i.test(href || ""); }
+  function b64of(buf) {
+    var bytes = new Uint8Array(buf), out = "", i, CH = 0x8000;
+    for (i = 0; i < bytes.length; i += CH) out += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(out);
+  }
+  function download(href, name) {
+    return fetch(href).then(function (r) { return r.blob(); }).then(function (blob) {
+      var type = (blob.type || "").split(";")[0];
+      if (!name) name = "내보내기" + (EXT[type] || "");
+      else if (name.indexOf(".") < 0 && EXT[type]) name += EXT[type];
+      return blob.arrayBuffer().then(function (buf) { return call("saveFile", { name: name, b64: b64of(buf), ask: true }); });
+    }).catch(function (e) { addi.toast("파일을 저장하지 못했습니다: " + e.message); });
+  }
+  function grab(a) {
+    if (!a || !a.getAttribute) return false;
+    var href = a.getAttribute("href") || "";
+    if (!(a.hasAttribute("download") || isFileUrl(href))) return false;
+    if (!href || href.charAt(0) === "#" || /^javascript:/i.test(href)) return false;
+    download(a.href, a.getAttribute("download") || "");
+    return true;
+  }
+  addi.download = function (data, name, type) {      // addi.download(문자열|Blob, "이름.csv", "text/csv")
+    var blob = data instanceof Blob ? data : new Blob([data], { type: type || "text/plain" });
+    var url = URL.createObjectURL(blob);
+    return download(url, name).then(function (r) { setTimeout(function () { URL.revokeObjectURL(url); }, 1000); return r; });
+  };
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest("a") : null;
+    if (a && grab(a)) e.preventDefault();
+  }, true);
+  var origClick = HTMLAnchorElement.prototype.click;      // 화면에 붙이지 않은 a를 코드로 click() 하는 흔한 방식
+  HTMLAnchorElement.prototype.click = function () {
+    if (!this.isConnected && grab(this)) return;
+    return origClick.apply(this, arguments);
+  };
+  var origOpen = window.open;
+  window.open = function (u) {
+    if (isFileUrl(String(u || ""))) { download(String(u), ""); return null; }
+    return origOpen.apply(window, arguments);
+  };
 })();

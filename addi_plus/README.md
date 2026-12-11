@@ -82,6 +82,7 @@ const answer = await addi.chat("이 문장을 요약해 줘: ...");
 const job = addi.chatStream({ system: "번역가", prompt: "Hello" }, (tok, full) => out.textContent = full);
 const img = await addi.image("a cute robot");          // {b64, mime}
 addi.copy(text); addi.toast("완료"); await addi.saveFile("결과.txt", text);
+await addi.download(csvText, "결과.csv", "text/csv");   // 저장 위치를 고르는 창 (<a download> 링크도 자동으로 이 창으로 저장)
 await addi.store.set("key", value); await addi.store.get("key");
 addi.onTheme(t => ...);  // CSS 변수: --addi-bg, --addi-text, --addi-accent …
 

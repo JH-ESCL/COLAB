@@ -277,3 +277,26 @@ class TestServer(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSaveFile(Base):
+    """앱의 파일 내보내기: 앱 창이면 '다른 이름으로 저장' 창, 한글 CSV는 엑셀용 BOM."""
+
+    def test_save_dialog_and_bom(self):
+        import base64
+        d = Path(tempfile.mkdtemp())
+        asked = []
+        self.core.save_dialog = lambda name: (asked.append(name), str(d / name))[1]
+        try:
+            b64 = base64.b64encode("이름,값\n가,1".encode("utf-8")).decode()
+            r = self.call("/api/save", {"name": "결과.csv", "b64": b64, "ask": True})
+            self.assertEqual(Path(r["path"]), d / "결과.csv")
+            self.assertTrue((d / "결과.csv").read_bytes().startswith(b"\xef\xbb\xbf"))
+            r = self.call("/api/save", {"name": "a.csv", "b64": base64.b64encode(b"x,y").decode(), "ask": True})
+            self.assertEqual((d / "a.csv").read_bytes(), b"x,y")          # 영문만이면 그대로
+            self.core.save_dialog = lambda name: None                       # 취소
+            r = self.call("/api/save", {"name": "c.csv", "b64": b64, "ask": True})
+            self.assertTrue(r.get("cancelled"))
+            self.assertEqual(asked, ["결과.csv", "a.csv"])
+        finally:
+            self.core.save_dialog = None

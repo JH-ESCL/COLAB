@@ -312,7 +312,7 @@ function genImg(f) {
 }
 
 async function saveToDownloads(body) {
-  try { const r = await api("save", { body }); toast("저장했습니다: " + r.path, 3500); }
+  try { const r = await api("save", { body: { ask: true, ...body } }); if (!r.cancelled) toast("저장했습니다: " + r.path, 4000); }
   catch (e) { toast("저장 실패: " + e.message); }
 }
 
@@ -917,8 +917,9 @@ window.addEventListener("message", async e => {
       case "saveFile": {
         let b64 = p.b64;
         if (!b64) b64 = btoa(unescape(encodeURIComponent(String(p.content ?? ""))));
-        const r = await api("save", { body: { name: String(p.name || "파일.txt"), b64 } });
-        toast("저장했습니다: " + r.path, 3500); reply({ result: r.path }); break;
+        const r = await api("save", { body: { name: String(p.name || "파일.txt"), b64, ask: p.ask !== false } });
+        if (r.cancelled) { reply({ result: null }); break; }
+        toast("저장했습니다: " + r.path, 4000); reply({ result: r.path }); break;
       }
       case "storeGet": reply({ result: LS.get(`app:${appId}:${p.key}`, p.default ?? null) }); break;
       case "storeSet": LS.set(`app:${appId}:${p.key}`, p.value); reply({ result: true }); break;
