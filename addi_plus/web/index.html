@@ -38,6 +38,7 @@
   <main id="views">
     <!-- 대화 탭 -->
     <section class="view" data-view="chat">
+      <div class="side-scrim"></div>
       <aside class="side">
         <button class="btn primary wide" id="btn-new">＋ 새 대화</button>
         <input class="search" id="conv-search" placeholder="대화 검색">
@@ -48,6 +49,8 @@
       </aside>
       <div class="chat">
         <header class="chat-head">
+          <button class="icon-btn side-toggle" title="목록 접기/펴기 (Ctrl+B)" aria-label="목록 접기/펴기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.6"/></svg></button>
+          <button class="icon-btn wide-toggle" title="내용 넓게 보기 (Ctrl+Shift+B)" aria-label="넓게 보기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2.5 10h15M5.5 7l-3 3 3 3M14.5 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="chat-title" id="chat-title">새 대화</div>
           <div class="spacer"></div>
           <span class="mcp-badge" id="mcp-badge" hidden title="연결된 MCP 도구"></span>
@@ -83,6 +86,7 @@
 
     <!-- 코딩 탭 -->
     <section class="view" data-view="code">
+      <div class="side-scrim"></div>
       <aside class="side">
         <button class="btn primary wide" id="c-new">＋ 새 작업</button>
         <input class="search" id="c-search" placeholder="작업 검색">
@@ -91,6 +95,8 @@
       </aside>
       <div class="chat code">
         <header class="chat-head">
+          <button class="icon-btn side-toggle" title="목록 접기/펴기 (Ctrl+B)" aria-label="목록 접기/펴기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.6"/></svg></button>
+          <button class="icon-btn wide-toggle" title="내용 넓게 보기 (Ctrl+Shift+B)" aria-label="넓게 보기"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2.5 10h15M5.5 7l-3 3 3 3M14.5 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button class="ws-chip" id="c-ws" title="탐색기로 열기" hidden>📁 <span></span></button>
           <div class="chat-title" id="c-title">코딩</div>
           <div class="spacer"></div>

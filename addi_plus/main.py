@@ -212,7 +212,7 @@ def open_window(core, url: str, version: str) -> str:
             if wf.renderer != "edgechromium":     # IE(MSHTML) 엔진은 ADDi+ 화면을 못 그려 흰 창이 된다
                 core.window_note = "no_webview2"
                 return "fallback"
-        win = webview.create_window(f"ADDi+  v{version}", url, width=1320, height=860, min_size=(900, 600),
+        win = webview.create_window(f"ADDi+  v{version}", url, width=1320, height=860, min_size=(420, 360),
                                     text_select=True)
         state = {"fallback": False}
 

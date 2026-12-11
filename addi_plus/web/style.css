@@ -208,7 +208,7 @@ details.think .tb { padding: 0 14px 10px; color: var(--muted); font-size: 13px; 
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-@media (max-width: 860px) { .side { display: none; } }
+/* 목록은 버튼(Ctrl+B)으로 접고 편다 — 아래 "화면 배치" */
 
 /* 코딩 탭 */
 #c-list { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
@@ -289,7 +289,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .made { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 8px; align-items: center; font-size: 12px; color: var(--muted); }
 .turn-bar .files .fl { cursor: pointer; color: var(--accent); }
 .turn-bar .files .fl:hover { text-decoration: underline; }
-@media (max-width: 1100px) { .view[data-view=code] .side { display: none; } }
+
 .code .chat-head { flex-wrap: nowrap; gap: 8px; }
 .code .chat-head .chat-title { min-width: 0; flex: 0 1 auto; }
 .code .chat-head .ws-chip { flex: 0 1 auto; min-width: 40px; max-width: 200px; }
@@ -383,3 +383,20 @@ body.incog #composer { border-color: color-mix(in srgb, #6b6b75 50%, var(--borde
   border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 10px 0; }
 .py-log.ok { border-color: var(--ok); }
 .py-log.bad { border-color: var(--danger); }
+
+/* 화면 배치: 목록 접기/펴기 · 넓게 보기 · 좁은 창 */
+.chat-head .side-toggle, .chat-head .wide-toggle { flex: none; color: var(--muted); }
+.view.side-off .side { display: none; }
+.view.side-off .side-toggle, .view.wide .wide-toggle { color: var(--accent); background: var(--accent-soft); }
+.view.wide #msgs, .view.wide #c-msgs, .view.wide .composer { max-width: min(1400px, 100%); }
+.view.wide .composer-wrap .composer { max-width: min(1400px, 100%); }
+.side-scrim { display: none; }
+/* 좁은 창: 목록은 기본으로 접혀 있고, 펴면 내용 위에 겹쳐 뜬다 */
+.view.narrow .side { position: absolute; left: 0; top: 0; bottom: 0; z-index: 40; box-shadow: 4px 0 24px rgba(0,0,0,.18); }
+.view.narrow:not(.side-off) .side-scrim { display: block; position: absolute; inset: 0; z-index: 39; background: rgba(0,0,0,.18); }
+.view.narrow .panel { min-width: 240px; }
+@media (max-width: 700px) {
+  .chat-head { padding: 8px 10px; gap: 6px; }
+  #msgs, #c-msgs { padding: 14px 12px 24px; }
+  .composer-wrap { padding-left: 8px !important; padding-right: 8px !important; }
+}

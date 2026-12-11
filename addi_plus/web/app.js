@@ -1343,3 +1343,46 @@ function renderWindowNote() {
 $("#win-retry").onclick = async () => {
   try { await api("window_retry", { body: {} }); S.window_note = ""; renderWindowNote(); toast("다음에 ADDi+를 실행하면 앱 창을 다시 시도합니다."); } catch (e) { toast(e.message); }
 };
+
+// ---------------------------------------------------------------- 화면 배치: 목록 접기/펴기 · 넓게 보기
+const NARROW = { chat: 860, code: 1100 };          // 이보다 좁으면 목록을 겹쳐 띄움
+function layoutPref(view, key) { try { return localStorage.getItem(`addi.${key}.${view}`); } catch { return null; } }
+function setLayoutPref(view, key, v) { try { localStorage.setItem(`addi.${key}.${view}`, v); } catch { /* 저장 안 됨 */ } }
+function applyLayout() {
+  for (const v of $$(".view[data-view=chat], .view[data-view=code]")) {
+    const name = v.dataset.view, narrow = window.innerWidth < NARROW[name];
+    const wasNarrow = v.classList.contains("narrow");
+    v.classList.toggle("narrow", narrow);
+    if (narrow && !wasNarrow) v.classList.add("side-off");                 // 좁아지면 접어 둠
+    else if (!narrow) v.classList.toggle("side-off", layoutPref(name, "side") === "off");
+    v.classList.toggle("wide", layoutPref(name, "wide") === "on");
+  }
+}
+function toggleSide(v) {
+  const off = !v.classList.contains("side-off");
+  v.classList.toggle("side-off", off);
+  if (!v.classList.contains("narrow")) setLayoutPref(v.dataset.view, "side", off ? "off" : "on");
+}
+function toggleWide(v) {
+  const on = !v.classList.contains("wide");
+  v.classList.toggle("wide", on);
+  setLayoutPref(v.dataset.view, "wide", on ? "on" : "off");
+}
+for (const v of $$(".view[data-view=chat], .view[data-view=code]")) {
+  $(".side-toggle", v).onclick = () => toggleSide(v);
+  $(".wide-toggle", v).onclick = () => toggleWide(v);
+  $(".side-scrim", v).onclick = () => v.classList.add("side-off");
+  // 좁은 창에서 겹쳐 뜬 목록: 항목을 고르면 닫음
+  $(".side", v).addEventListener("click", e => {
+    if (v.classList.contains("narrow") && e.target.closest(".conv, .btn.primary")) setTimeout(() => v.classList.add("side-off"), 0);
+  });
+}
+document.addEventListener("keydown", e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.key || "").toLowerCase() !== "b") return;
+  const v = $(".view.on[data-view=chat], .view.on[data-view=code]");
+  if (!v) return;
+  e.preventDefault();
+  (e.shiftKey ? toggleWide : toggleSide)(v);
+});
+window.addEventListener("resize", applyLayout);
+applyLayout();
