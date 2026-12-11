@@ -211,6 +211,15 @@ def ask_save_path(webview, win, name: str):
     return p
 
 
+def ask_folder(webview, win):
+    """'폴더 선택' 창 (문서 검색 앱). 고른 경로, 취소면 None."""
+    kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or webview.FOLDER_DIALOG
+    r = win.create_file_dialog(kind, directory=str(Path.home()))
+    if not r:
+        return None
+    return r if isinstance(r, str) else r[0]
+
+
 def open_window(core, url: str, version: str) -> str:
     """앱 창으로 연다. 창이 정상적으로 쓰이다 닫히면 "closed", 브라우저로 바꿔야 하면 "fallback"."""
     home = core.home
@@ -258,6 +267,7 @@ def open_window(core, url: str, version: str) -> str:
 
         threading.Thread(target=watch, daemon=True).start()
         core.save_dialog = lambda name: ask_save_path(webview, win, name)
+        core.folder_dialog = lambda: ask_folder(webview, win)
         try:
             webview.settings["ALLOW_DOWNLOADS"] = True     # 그 밖의 다운로드도 WebView2가 받도록
         except Exception:  # noqa: BLE001
@@ -298,6 +308,17 @@ def smoke_test() -> int:
             continue
         assert heads and data[:4] in (b"PK\x03\x04", b"%PDF") or fmt in ("md", "csv"), fmt
         print("doc", fmt, len(data))
+    import docsearch     # 문서 검색: numpy·sqlite가 exe 안에서 동작하는지, 기본 앱이 깔렸는지
+    assert any(t["id"] == "docsearch" for t in st["tabs"]), "docsearch app"
+    d = Path(tempfile.mkdtemp(prefix="addi_docs_"))
+    (d / "규정.txt").write_text("출장비 한도는 하루 10만 원입니다.\n숙박비는 실비로 정산합니다.", encoding="utf-8")
+    idx = docsearch.DocIndex(Path(tempfile.mkdtemp(prefix="addi_docsdb_")))
+    idx.add_root(str(d))
+    stats = idx.scan()
+    hits = idx.search("출장비 한도")
+    assert stats["updated"] == 1 and hits and "10만" in hits[0].text, "docsearch"
+    idx.close()
+    print("docsearch", stats["updated"], len(hits))
     print("SMOKE OK", len(st["tabs"]), "tabs")
     return 0
 

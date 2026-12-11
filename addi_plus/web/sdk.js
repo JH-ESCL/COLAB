@@ -15,6 +15,12 @@
  *   await addi.tools()                                           // [{name, server, tool, description, inputSchema}]
  *   await addi.callTool("filesystem/read_text_file", {path: "…"}) // 도구 직접 호출 → 결과 글(쓸 때마다 사용자 승인)
  *   await addi.chat({ prompt: "…", tools: true })                // AI가 필요한 MCP 도구를 골라 쓰며 답함
+ *
+ *   문서 검색(‘문서 검색’ 탭에 등록한 폴더)
+ *   await addi.docs.search("출장비 규정", {k: 8})                 // [{name, path, loc, text, score, id}] 관련 조각
+ *   const r = await addi.docs.ask("출장비 한도는?", {history: [[질문, 답]]}, (tok, full) => …)
+ *                                                                // {answer, sources:[{n, name, loc, text}], cited:[1,2]}
+ *   await addi.docs.status()                                     // 등록 폴더·색인 진행 상황
  *   tools: ["filesystem", "matlab/model_read"]                   // 쓸 서버·도구만 고르기,  onTool: ev => …  // 도구 사용 알림
  */
 (function () {
@@ -95,7 +101,30 @@
       set: function (key, value) { return call("storeSet", { key: key, value: value }); }
     },
     onTheme: function (fn) { themeFns.push(fn); fn(addi.theme); },
-    imagePart: function (dataUrl) { return { type: "image_url", image_url: { url: dataUrl } }; }
+    imagePart: function (dataUrl) { return { type: "image_url", image_url: { url: dataUrl } }; },
+    docs: {
+      status: function () { return call("docs", { op: "status" }); },
+      search: function (query, opts) { opts = opts || {}; return call("docs", { op: "search", query: String(query), k: opts.k, roots: opts.roots }); },
+      ask: function (question, opts, onToken, onEvent) {
+        opts = opts || {}; var full = "";
+        var p = call("docs", { op: "ask", question: String(question), roots: opts.roots, history: opts.history, model: opts.model }, function (ev) {
+          if (ev.t === "text") { full += ev.v; if (onToken) onToken(ev.v, full); }
+          else if (ev.t === "retro") { full = ""; if (onToken) onToken("", full); }
+          if (onEvent) { try { onEvent(ev); } catch (e) { console.error(e); } }
+        });
+        p.stop = function () { return call("stop", { id: p.requestId }); };
+        return p;
+      },
+      chunk: function (id) { return call("docs", { op: "chunk", id: id }); },
+      // 아래는 ‘문서 검색’ 앱에서만 쓸 수 있음
+      add: function (path) { return call("docs", { op: "add", path: String(path) }); },
+      remove: function (path) { return call("docs", { op: "remove", path: String(path) }); },
+      pick: function () { return call("docs", { op: "pick" }); },
+      scan: function (roots) { return call("docs", { op: "scan", roots: roots }); },
+      stop: function () { return call("docs", { op: "stop" }); },
+      settings: function (s) { return call("docs", { op: "settings", settings: s }); },
+      open: function (path, folder) { return call("docs", { op: "open", path: String(path), folder: !!folder }); }
+    }
   };
   window.addi = addi;
   call("theme").then(applyTheme, function () {});

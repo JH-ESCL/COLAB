@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import agent
 import appshare as AS
 import docgen
+import docsearch
 import llm
 import loaders
 import mcp
@@ -71,6 +72,8 @@ class Core:
         self.last_ping = 0.0
         self.window_note = ""   # 앱 창 대신 브라우저로 열린 이유 (main.open_window)
         self.save_dialog = None   # 앱 창일 때 '다른 이름으로 저장' 창 (이름 → 경로 | "" 실패 | None 취소)
+        self.folder_dialog = None  # 앱 창일 때 '폴더 선택' 창 (→ 경로 | None 취소)
+        self.docs = docsearch.DocIndex(self.home)   # 문서 검색 앱의 폴더 색인
         self.runs: dict[str, agent.Run] = {}
         self.py_env = agent.python_env(self.home)
         self.pip_lock = threading.Lock()
@@ -82,6 +85,9 @@ class Core:
 
     def extra_instructions(self) -> str:
         return "\n".join(x for x in (self.plugins.instructions(), self.mcp.instructions()) if x)
+
+    def docs_conn(self) -> docsearch.Conn:
+        return docsearch.Conn(self.cfg.data["base_url"], self.cfg.api_key, self.cfg.data["roles"].get("embed") or "")
 
     def store_for(self, incognito) -> Store:
         return self.mem if incognito else self.store
@@ -798,6 +804,73 @@ def _title(text: str) -> str:
     return (t[:38] + "…") if len(t) > 40 else t
 
 
+def _roots_arg(v) -> list[str] | None:
+    return [str(x) for x in v] if isinstance(v, list) and v else None
+
+
+def docs_status(core: Core) -> dict:
+    docs = core.docs
+    return {"roots": docs.roots(), "job": dict(docs.job), "settings": docs.settings(), "counts": docs.counts(),
+            "embed_model": core.cfg.data["roles"].get("embed") or "", "chat_model": core.cfg.data["roles"].get("chat") or "",
+            "connected": bool(core.models), "folder_dialog": bool(core.folder_dialog)}
+
+
+def docs_ask_events(core: Core, body: dict):
+    """문서 검색 앱의 질문: 등록한 폴더에서 찾아 출처 번호([1])를 붙여 답한다."""
+    question = str(body.get("question") or "").strip()
+    if not question:
+        yield {"t": "error", "v": "질문을 입력하세요."}
+        return
+    roles = core.cfg.data["roles"]
+    model = body.get("model") or roles.get("chat")
+    if not model:
+        yield {"t": "error", "v": "대화 모델이 없습니다. ADDi+ 설정에서 서버에 연결하세요."}
+        return
+    docs, conn = core.docs, core.docs_conn()
+    if not docs.counts()["chunks"]:
+        yield {"t": "error", "v": "색인된 문서가 없습니다. 왼쪽에서 폴더를 추가하고 색인이 끝날 때까지 기다려 주세요."}
+        return
+    history = body.get("history") if isinstance(body.get("history"), list) else []
+    roots = _roots_arg(body.get("roots"))
+    sid = body.get("stream_id") or ""
+    core.stops[sid] = False
+    yield {"t": "status", "v": "문서에서 찾는 중…"}
+    ret = docs.retriever()
+    query = docsearch.search_query(question, history)
+    qvec = docs.query_vec(conn, query)
+    budget = docsearch.context_budget(core.ctx_for(model) or 32768)
+    url, key = core.cfg.data["base_url"], core.cfg.api_key
+    for attempt in range(3):            # 서버가 '입력이 너무 길다'고 하면 자료를 줄여 다시
+        hits, mode = docsearch.build_context(ret, query, budget, set(roots) if roots else None, qvec)
+        yield {"t": "sources", "v": [docsearch.hit_json(h, n) for n, h in enumerate(hits, 1)], "mode": mode,
+               "vector": qvec is not None}
+        answer = []
+        try:
+            for ev in llm.stream(url, key, model, docsearch.build_messages(question, hits, history),
+                                 temperature=0.2, should_stop=lambda: core.stops.get(sid, False),
+                                 **core.stream_args(model)):
+                if ev["t"] == "text":
+                    answer.append(ev["v"])
+                elif ev["t"] == "retro":
+                    answer.clear()
+                if ev["t"] in ("text", "think", "retro"):
+                    yield ev
+                elif ev["t"] == "done":
+                    text = docsearch.normalize_citations("".join(answer))
+                    yield {"t": "done", "finish": ev.get("finish"), "answer": text,
+                           "cited": docsearch.cited_numbers(text, len(hits))}
+            return
+        except llm.ContextTooLong:
+            if attempt == 2 or answer:
+                yield {"t": "error", "v": "자료가 모델 컨텍스트에 들어가지 않습니다. 질문을 좁히거나 폴더를 줄여 주세요."}
+                return
+            budget //= 2
+            yield {"t": "status", "v": "자료가 길어 줄여서 다시 묻는 중…"}
+        except llm.LLMError as e:
+            yield {"t": "error", "v": str(e)}
+            return
+
+
 def bridge_events(core: Core, body: dict):
     """앱(HTML 탭)이 addi.chat()으로 부르는 LLM. 역할 이름('chat','vision') 또는 모델 ID."""
     roles = core.cfg.data["roles"]
@@ -1309,6 +1382,8 @@ class Handler(BaseHTTPRequestHandler):
                 img = llm.generate_image(core.cfg.data["base_url"], core.cfg.api_key, model, b.get("prompt") or "",
                                          b.get("size") or "1024x1024")
                 return self.json({"b64": base64.b64encode(img).decode(), "mime": "image/png"})
+        if head == "docs":
+            return self._docs(method, seg[1:], q)
         if head == "apps":
             if len(seg) == 1 and method == "GET":
                 return self.json(core.apps.list())
@@ -1391,6 +1466,62 @@ class Handler(BaseHTTPRequestHandler):
         """앱이 쓰는데 이 PC에 연결(설정)되지 않은 MCP 서버."""
         have = set(self.core.mcp.all_servers())
         return [r for r in req if r not in have]
+
+    def _docs(self, method: str, seg: list, q: dict):
+        """문서 검색 앱: 폴더 등록·색인·검색·출처가 붙은 답변."""
+        core, docs = self.core, self.core.docs
+        op = seg[0] if seg else ""
+        if op == "status" and method == "GET":
+            return self.json(docs_status(core))
+        if op == "folders" and method == "POST":
+            b = self.body()
+            if b.get("remove"):
+                docs.remove_root(str(b["remove"]))
+            elif b.get("add"):
+                added = docs.add_root(str(b["add"]))
+                docs.start_scan(core.docs_conn(), [added["path"]])
+            return self.json(docs_status(core))
+        if op == "pick" and method == "POST":      # 윈도우 '폴더 선택' 창 (브라우저로 열린 경우엔 경로를 직접 입력)
+            if not core.folder_dialog:
+                return self.json({"unsupported": True})
+            try:
+                path = core.folder_dialog()
+            except Exception:  # noqa: BLE001
+                return self.json({"unsupported": True})
+            return self.json({"path": path or None})
+        if op == "scan" and method == "POST":
+            roots = self.body().get("roots")
+            started = docs.start_scan(core.docs_conn(), [str(r) for r in roots] if isinstance(roots, list) else None)
+            return self.json({**docs_status(core), "started": started})
+        if op == "stop" and method == "POST":
+            docs.stop()
+            return self.json({"ok": True})
+        if op == "settings" and method == "POST":
+            docs.update_settings(self.body())
+            return self.json(docs_status(core))
+        if op == "search" and method == "POST":
+            b = self.body()
+            query = str(b.get("query") or "").strip()
+            if not query:
+                raise ValueError("검색어를 입력하세요.")
+            k = max(1, min(50, int(b.get("k") or 8)))
+            hits = docs.search(query, core.docs_conn(), k=k, roots=_roots_arg(b.get("roots")))
+            return self.json({"hits": [docsearch.hit_json(h) for h in hits]})
+        if op == "ask" and method == "POST":
+            return self.sse(docs_ask_events(core, self.body()))
+        if op == "chunk" and method == "GET":
+            c = docs.chunk(int((q.get("id") or ["0"])[0]))
+            if not c:
+                return self.err("없는 조각", 404)
+            return self.json(c)
+        if op == "open" and method == "POST":       # 색인된 파일만 연다(아무 경로나 실행하지 않게)
+            b = self.body()
+            path = str(b.get("path") or "")
+            if not docs.has_file(path) or not Path(path).is_file():
+                return self.err("색인에 없는 파일입니다.", 404)
+            open_in_explorer(Path(path).parent if b.get("folder") else Path(path))
+            return self.json({"ok": True})
+        return self.err("없는 경로", 404)
 
     def _pylibs(self, method: str, seg: list):
         """코딩 탭용 외부 파이썬 라이브러리: 목록 / 설치 / 제거 / 폴더 열기."""

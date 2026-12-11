@@ -46,7 +46,19 @@
   - 서버가 도구 호출(function calling)을 지원하지 않으면 글 방식(`<tool_call>`)으로 자동 전환합니다.
   - “○○ 앱 만들어줘”라고 하면 HTML 파일을 만든 뒤 `add_app` 도구로 ADDi+ 탭에 추가합니다.
 - **HTML 앱**: HTML 파일 하나로 된 도구를 탭으로 추가하거나 지울 수 있습니다(왼쪽 아래 ＋).
-  - 기본으로 *메일 작성* 앱이 들어 있습니다.
+  - 기본으로 *메일 작성*, *문서 검색* 앱이 들어 있습니다.
+
+## 📚 문서 검색 앱 (v1.4.0)
+등록한 폴더의 문서를 읽어 색인하고, 질문하면 **그 문서만 근거로** 출처 번호와 함께 답합니다(RAG).
+- **＋ 폴더 추가**로 폴더를 고르면(앱 창: 폴더 선택 창, 브라우저: 경로 입력) 바로 색인을 시작합니다. 여러 폴더를 등록하고, 체크한 폴더에서만 찾을 수 있습니다.
+- 읽는 형식: PDF, Word, PowerPoint, Excel, **한글(HWP·HWPX)**, 텍스트. DRM 파일·스캔 PDF·이미지는 **파일 이름으로만** 찾습니다.
+- 검색: 한국어 2글자 단위 키워드 검색(BM25) + 서버의 **문서 검색(임베딩)** 모델(bge-m3 등)로 의미 검색을 함께 씁니다. 임베딩 모델이 없거나 실패하면 키워드 검색만 씁니다.
+- 고른 폴더의 문서가 모델 컨텍스트에 다 들어가면 **전체를** 읽고, 넘치면 관련 부분만 골라 넣습니다. 서버가 너무 길다고 하면 줄여서 다시 묻습니다.
+- 답변의 **[1]**이나 아래 출처 칩을 누르면 근거 문단을 보여 주고, 원본 파일·폴더를 열 수 있습니다.
+- **바뀐 파일만** 다시 읽습니다(앱을 열 때 자동, **다시 색인** 버튼). 지운 파일은 색인에서 빠지고, 폴더를 찾을 수 없으면(네트워크 드라이브 끊김 등) 색인은 그대로 둡니다.
+- 색인 설정: 제외할 이름(`node_modules, *.tmp` 등), 건너뛸 파일 크기(기본 50MB).
+- 색인은 `%LOCALAPPDATA%\ADDi+\docsearch.db` 한 파일에 저장됩니다(SQLite + numpy, 별도 서버 없음). 문서 내용은 임베딩 계산을 위해 설정한 LLM 서버로만 보내집니다.
+- 다른 HTML 앱에서도 `addi.docs.search()`·`addi.docs.ask()`로 등록된 폴더를 검색할 수 있습니다(폴더 추가·삭제는 문서 검색 앱에서만).
 
 ## MCP·플러그인 (설정 → MCP·플러그인)
 - **MCP 서버**를 붙이면 대화·코딩 탭의 AI가 그 도구를 씁니다. 도구를 쓰기 전에 허용 여부를 묻고, 서버별로 ‘자동 허용’을 켤 수 있습니다.
@@ -101,6 +113,11 @@ const tools = await addi.tools();                              // [{name, server
 const text = await addi.callTool("filesystem/read_text_file", { path: "C:\\메모.txt" });   // 직접 호출
 const ans = await addi.chat({ prompt: "이 폴더 문서 요약해줘", tools: true });                // AI가 도구를 골라 씀
 await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev.t, ev.summary) });  // 서버 고르기·진행 알림
+
+// 문서 검색 (문서 검색 앱에 등록한 폴더)
+const hits = await addi.docs.search("출장비 한도", { k: 5 });         // [{name, path, loc, text, score, id}]
+const r = await addi.docs.ask("출장비 한도는?", {}, (tok, full) => out.textContent = full);
+// r = {answer: "…[1]", sources: [{n, name, loc, text, path}], cited: [1]}
 ```
 - 대화에서 “○○ 앱 만들어줘”로 만들 때도, 연결된 MCP 도구 목록을 AI에게 알려 줘서 필요하면 앱이 그 도구를 쓰도록 만듭니다.
 - 탭 이름은 `<title>`에서 가져옵니다.

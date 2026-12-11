@@ -73,6 +73,11 @@ def png(w=64, h=64, rgb=(91, 76, 240)) -> bytes:
 
 def answer_for(model: str, messages: list) -> tuple[str, str]:
     """(생각, 답변)"""
+    if "문서 검색 도우미" in str(messages[0].get("content")):     # 문서 검색 앱: 자료 번호를 여러 방식으로 붙여 본다
+        ctx = str(messages[-1]["content"])
+        if "출장비" in ctx:
+            return "자료 확인", "출장비 한도는 하루 10만 원입니다[1, 2]. 숙박비는 실비로 정산합니다[1]."
+        return "", "등록한 폴더의 문서에서 해당 내용을 찾을 수 없습니다."
     if "ADDi+의 어떤 기능으로" in str(messages[0].get("content")):
         req = str(messages[0]["content"]).split("요청:", 1)[1]
         return "분류", ("ARTIFACT" if ("화면" in req or "한눈에" in req) else "CHAT")

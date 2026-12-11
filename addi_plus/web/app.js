@@ -863,6 +863,7 @@ $("#app-save").onclick = async () => {
 
 /* ================================================================ 앱 브리지 (HTML 앱 ↔ ADDi+) */
 const bridgeStreams = new Map();
+const DOCS_APP = "docsearch", DOCS_ADMIN = ["add", "remove", "pick", "scan", "stop", "settings", "open"];
 function frameOf(win) { return $$(".app-frame").find(f => f.contentWindow === win); }
 function postTheme(frame) {
   try { frame.contentWindow.postMessage({ __addi: 1, type: "theme", theme: currentTheme() }, "*"); } catch { /* 아직 로드 전 */ }
@@ -911,6 +912,34 @@ window.addEventListener("message", async e => {
         }, ctrl.signal).catch(x => { if (x.name !== "AbortError") err = x.message; });
         bridgeStreams.delete(d.id); appToolEvent(frame, { t: "end" });
         if (err && !text) reply({ error: err }); else reply({ result: text.trim(), think });
+        break;
+      }
+      case "docs": {        // addi.docs.*: 문서 검색(등록한 폴더 색인). 폴더 관리는 '문서 검색' 앱에서만
+        const op = String(p.op || "");
+        if (DOCS_ADMIN.includes(op) && appId !== DOCS_APP) throw new Error("문서 폴더 관리는 ‘문서 검색’ 앱에서만 할 수 있습니다.");
+        if (op === "ask") {
+          const sid = appId + ":" + d.id; let text = "", err = "", sources = [], done = null;
+          const ctrl = new AbortController(); bridgeStreams.set(d.id, { sid, ctrl });
+          await sse("docs/ask", { ...p, stream_id: sid }, ev => {
+            if (ev.t === "text") text += ev.v;
+            else if (ev.t === "retro") text = "";
+            else if (ev.t === "sources") sources = ev.v;
+            else if (ev.t === "done") done = ev;
+            else if (ev.t === "error") err = ev.v;
+            reply({ event: ev });
+          }, ctrl.signal).catch(x => { if (x.name !== "AbortError") err = x.message; });
+          bridgeStreams.delete(d.id);
+          if (err && !text) reply({ error: err });
+          else reply({ result: { answer: done ? done.answer : text.trim(), sources, cited: done ? done.cited : [] } });
+          break;
+        }
+        const routes = { status: ["docs/status"], add: ["docs/folders", { add: p.path }], remove: ["docs/folders", { remove: p.path }],
+          pick: ["docs/pick", {}], scan: ["docs/scan", { roots: p.roots }], stop: ["docs/stop", {}], settings: ["docs/settings", p.settings || {}],
+          search: ["docs/search", { query: p.query, k: p.k, roots: p.roots }], open: ["docs/open", { path: p.path, folder: !!p.folder }],
+          chunk: ["docs/chunk?id=" + encodeURIComponent(p.id)] };
+        const rt = routes[op];
+        if (!rt) throw new Error("알 수 없는 문서 검색 요청: " + op);
+        reply({ result: await api(rt[0], rt[1] ? { body: rt[1] } : {}) });
         break;
       }
       case "tools": { const r = await api("bridge/tools"); reply({ result: r.tools }); break; }
