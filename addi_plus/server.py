@@ -292,7 +292,7 @@ def chat_events(core: Core, body: dict):
     if kind == "app_edit" and prev_doc and chosen != "app":
         yield from doc_events(core, st, cid, conv, prev_doc["format"], prev_doc, edit=True)
         return
-    if kind in ("pptx", "docx"):
+    if kind in R.DOC_FORMATS:
         yield from doc_events(core, st, cid, conv, kind, prev_doc,
                               edit=bool(prev_doc and prev_doc["format"] == kind and R.wants_app_edit(t) and not R.wants_doc(t)))
         return
@@ -670,7 +670,7 @@ def doc_events(core: Core, st: Store, cid: str, conv: dict, fmt: str, prev: dict
         return
     url, key = core.cfg.data["base_url"], core.cfg.api_key
     messages = build_messages(core, conv, model)
-    system = (docgen.PPTX_PROMPT if fmt == "pptx" else docgen.DOCX_PROMPT) + f"\n오늘 날짜: {time.strftime('%Y-%m-%d')}"
+    system = docgen.prompt_for(fmt) + f"\n오늘 날짜: {time.strftime('%Y-%m-%d')}"
     if prev and edit:
         system += docgen.EDIT_NOTE.format(src=prev["src"][:40000])
     elif prev:
@@ -723,21 +723,20 @@ def doc_events(core: Core, st: Store, cid: str, conv: dict, fmt: str, prev: dict
         return
     title = docgen.title_of(src) or (prev or {}).get("title") or _title(conv["messages"][-1]["content"])
     name = docgen.safe_name(title, fmt)
-    f = st.save_file(name, data, docgen.PPTX_MIME if fmt == "pptx" else docgen.DOCX_MIME, "doc", text=src,
-                     note=f"{label} · {len(heads)}{'장' if fmt == 'pptx' else '개 제목'}")
-    icon = "📊" if fmt == "pptx" else "📄"
+    f = st.save_file(name, data, docgen.MIME[fmt], "doc", text=src, note=label)
+    icon = docgen.ICON[fmt]
     version = int((prev or {}).get("version") or 1) + 1 if edit else 1
     info = {"file": f["id"], "name": name, "title": title, "format": fmt, "icon": icon, "size": len(data),
             "count": len(heads), "version": version}
     outline = "\n".join((f"{i}. {h}" if fmt == "pptx" else f"- {h}") for i, h in enumerate(heads[:30], 1)) \
         + ("\n…" if len(heads) > 30 else "")
-    if fmt == "pptx":
-        head = (f"{icon} **{name}** 슬라이드 {len(heads)}장을 " + ("고쳤습니다" if edit else "만들었습니다") +
-                (f" (버전 {version})." if edit else "."))
-        tip = "고칠 점은 이어서 말씀해 주세요 (예: “3번 슬라이드에 표를 넣어줘”, “Word 문서로도 만들어줘”)."
-    else:
-        head = f"{icon} **{name}** Word 문서를 " + ("고쳤습니다" if edit else "만들었습니다") + (f" (버전 {version})." if edit else ".")
-        tip = "고칠 점은 이어서 말씀해 주세요 (예: “결론을 더 자세히 써줘”, “슬라이드로도 만들어줘”)."
+    done = "고쳤습니다" + f" (버전 {version})." if edit else "만들었습니다."
+    unit = docgen.UNIT.get(fmt, label).format(n=len(heads))
+    head = f"{icon} **{name}** {unit}{'을' if unit.endswith(('장', '개')) else '를'} {done}"
+    other = {"pptx": "“Word 문서로도 만들어줘”", "xlsx": "“합계 행을 추가해줘”"}.get(fmt, "“슬라이드로도 만들어줘”")
+    first = {"pptx": "“3번 슬라이드에 표를 넣어줘”", "xlsx": "“월별 시트를 추가해줘”", "csv": "“열 하나 더 넣어줘”"}.get(
+        fmt, "“결론을 더 자세히 써줘”")
+    tip = f"고칠 점은 이어서 말씀해 주세요 (예: {first}, {other})."
     text = f"{head} 아래 **저장**으로 원하는 곳에 저장하거나 **열기**로 바로 열어 보세요.\n\n{outline}\n\n{tip}"
     mid = st.add_message(cid, "assistant", text, "".join(think).strip(), model=model, meta={"doc": info})
     yield {"t": "doc", "doc": info, "msg_id": mid}

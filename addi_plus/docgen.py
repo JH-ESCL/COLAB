@@ -19,7 +19,13 @@ MUTED = (0x6B, 0x72, 0x80)
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-LABEL = {"pptx": "슬라이드(PowerPoint)", "docx": "Word 문서"}
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+LABEL = {"pptx": "슬라이드(PowerPoint)", "docx": "Word 문서", "xlsx": "Excel 통합 문서", "pdf": "PDF 문서",
+         "md": "Markdown 문서", "csv": "CSV 표"}
+MIME = {"pptx": PPTX_MIME, "docx": DOCX_MIME, "xlsx": XLSX_MIME, "pdf": "application/pdf",
+        "md": "text/markdown", "csv": "text/csv"}
+ICON = {"pptx": "📊", "docx": "📄", "xlsx": "📗", "pdf": "📕", "md": "📝", "csv": "🧾"}
+UNIT = {"pptx": "슬라이드 {n}장", "xlsx": "시트 {n}개"}
 
 PPTX_PROMPT = """당신은 사내 발표 자료를 만드는 전문가입니다. 대화 내용과 사용자 요청을 바탕으로 슬라이드 원고를 마크다운으로 씁니다.
 ADDi+가 이 원고를 PowerPoint(.pptx) 파일로 바꿉니다. 아래 형식만 지키세요.
@@ -71,6 +77,28 @@ ADDi+가 이 원고를 Word(.docx) 파일로 바꿉니다. 아래 형식만 지�
 - 보고서·기획서·회의록 등 요청한 문서 종류에 맞는 구성을 갖춥니다(예: 개요 → 본문 → 결론/향후 계획).
 - **굵게**, *기울임*, `코드`를 쓸 수 있습니다. 코드는 ``` 블록으로 씁니다.
 - 사용자가 준 자료·대화 내용에 있는 사실만 쓰고, 모르는 숫자는 지어내지 마세요.
+- 사용자의 언어(대개 한국어)로 씁니다. 원고만 출력하고 앞뒤 설명은 쓰지 마세요. /no_think"""
+
+XLSX_PROMPT = """당신은 사내 업무용 엑셀 표를 만드는 전문가입니다. 대화 내용과 사용자 요청을 바탕으로 표 원고를 마크다운으로 씁니다.
+ADDi+가 이 원고를 Excel(.xlsx) 파일로 바꿉니다. 아래 형식만 지키세요.
+
+형식:
+# 통합 문서 제목
+## 시트 이름
+| 항목 | 1월 | 2월 | 합계 |
+|---|---|---|---|
+| 장비 | 1,200,000 | 900,000 | =SUM(B2:C2) |
+| 인건비 | 3,000,000 | 3,000,000 | =SUM(B3:C3) |
+| 합계 | =SUM(B2:B3) | =SUM(C2:C3) | =SUM(D2:D3) |
+> 차트: 막대
+설명이나 주의 사항 문장 (선택, 표 아래에 들어감)
+
+규칙:
+- '## 시트 이름'마다 시트 하나(이름 31자 이내). 시트마다 표를 하나 둡니다.
+- 표의 머리글은 엑셀 1행, 첫 데이터는 2행입니다. 합계·평균 등은 =SUM(B2:B5) 같은 엑셀 수식으로 쓸 수 있습니다.
+- 숫자 칸에는 숫자만 씁니다(1,200,000 / 12.5% 가능, 단위는 머리글에: '금액(원)').
+- 차트가 도움이 되면 표 바로 아래에 '> 차트: 막대' (또는 선, 원) 한 줄을 씁니다. 첫 열이 항목, 숫자 열이 값이 됩니다.
+- 사용자가 준 자료·대화 내용에 있는 사실만 쓰고, 모르는 숫자는 지어내지 말고 빈칸으로 둡니다.
 - 사용자의 언어(대개 한국어)로 씁니다. 원고만 출력하고 앞뒤 설명은 쓰지 마세요. /no_think"""
 
 EDIT_NOTE = "\n\n지금 문서의 원고입니다. 사용자의 요청대로 고친 뒤, 고친 원고 전체를 같은 형식으로 출력하세요.\n```markdown\n{src}\n```"
@@ -706,5 +734,302 @@ def build_docx(md: str) -> tuple[bytes, list[str]]:
     return buf.getvalue(), heads
 
 
+# ================================================================ Excel
+def _num(v: str):
+    """'1,200,000' → (1200000, '#,##0'), '12.5%' → (0.125, '0.0%'). 숫자가 아니면 None."""
+    t = (v or "").strip().replace(" ", "")
+    m = re.fullmatch(r"([-+]?)[₩$]?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(%|원|개|명|건)?", t)
+    if not m or (len(m.group(2)) > 1 and m.group(2).startswith("0") and not m.group(3)):
+        return None             # '0101' 같은 번호·코드는 글자로 둔다
+    n = float((m.group(1) or "") + m.group(2).replace(",", "") + (m.group(3) or ""))
+    if m.group(4) == "%":
+        return n / 100, ("0.0%" if m.group(3) else "0%")
+    if m.group(3):
+        return n, "#,##0.0#"
+    n = int(n)
+    return n, ("#,##0" if "," in m.group(2) or abs(n) >= 10000 else "0")
+
+
+def _sheets(md: str) -> tuple[str, list[dict]]:
+    title, sheets, cur = "", [], None
+    for b in parse(md):
+        if b.kind == "heading" and b.level == 1 and not title and not sheets:
+            title = plain(b.text)
+            continue
+        if b.kind == "heading":
+            cur = {"name": plain(b.text), "tables": [], "notes": [], "charts": []}
+            sheets.append(cur)
+            continue
+        if cur is None:
+            cur = {"name": title or "Sheet1", "tables": [], "notes": [], "charts": []}
+            sheets.append(cur)
+        if b.kind == "table":
+            cur["tables"].append(b.rows)
+        elif b.kind == "quote" and re.match(r"^(차트|chart|그래프)\s*[:：]", plain(b.text), re.I):
+            cur["charts"].append((len(cur["tables"]) - 1, plain(b.text).split(":", 1)[-1].split("：", 1)[-1].strip()))
+        elif b.kind in ("para", "bullet", "number", "quote"):
+            cur["notes"].append(plain(b.text))
+    return title, [x for x in sheets if x["tables"] or x["notes"]]
+
+
+def tables_of(md: str) -> list[list[list[str]]]:
+    return [b.rows for b in parse(md) if b.kind == "table"]
+
+
+def build_xlsx(md: str) -> tuple[bytes, list[str]]:
+    """마크다운 원고(## 시트마다 표) → (.xlsx 바이트, 시트 이름 목록). 수식(=SUM…)·숫자 형식·차트 지원."""
+    from openpyxl import Workbook
+    from openpyxl.chart import BarChart, LineChart, PieChart, Reference
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    title, sheets = _sheets(md)
+    if not sheets:
+        sheets = [{"name": title or "Sheet1", "tables": [], "notes": ["내용이 없습니다."], "charts": []}]
+    wb = Workbook()
+    wb.remove(wb.active)
+    hexa, soft = "%02X%02X%02X" % ACCENT, "%02X%02X%02X" % ACCENT_SOFT
+    thin = Side(style="thin", color="D1D5DB")
+    used: set[str] = set()
+    names = []
+    for sh in sheets:
+        nm = re.sub(r"[\[\]:*?/\\]", " ", sh["name"]).strip()[:31] or "Sheet"
+        base, i = nm, 2
+        while nm.lower() in used:
+            nm = f"{base[:28]} ({i})"
+            i += 1
+        used.add(nm.lower())
+        names.append(nm)
+        ws = wb.create_sheet(nm)
+        row = 1
+        widths: dict[int, int] = {}
+        for ti, rows in enumerate(sh["tables"]):
+            top = row
+            for ri, r in enumerate(rows):
+                for ci, v in enumerate(r, 1):
+                    v = plain(v)
+                    cell = ws.cell(row=row, column=ci)
+                    if ri > 0 and v.startswith("="):
+                        cell.value = v
+                        cell.number_format = "#,##0.##"
+                    elif ri > 0 and _num(v):
+                        cell.value, cell.number_format = _num(v)
+                    else:
+                        cell.value = v
+                    cell.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+                    cell.font = Font(name=FONT, size=10, bold=ri == 0, color="FFFFFF" if ri == 0 else None)
+                    cell.alignment = Alignment(vertical="center", horizontal="center" if ri == 0 else None, wrap_text=ri == 0)
+                    if ri == 0:
+                        cell.fill = PatternFill("solid", fgColor=hexa)
+                    elif ri % 2 == 0:
+                        cell.fill = PatternFill("solid", fgColor=soft)
+                    w = sum(2 if ord(c) > 0x2E80 else 1 for c in v)
+                    widths[ci] = max(widths.get(ci, 0), min(w + 2, 60))
+                row += 1
+            if ti == 0:
+                ws.freeze_panes = ws.cell(row=top + 1, column=1)
+                if len(rows) > 2:
+                    ws.auto_filter.ref = f"A{top}:{get_column_letter(len(rows[0]))}{row - 1}"
+            for idx, kind in sh["charts"]:
+                if idx != ti or len(rows) < 2:
+                    continue
+                k = kind.lower()
+                ch = PieChart() if ("원" in k or "pie" in k) else LineChart() if ("선" in k or "line" in k) else BarChart()
+                ch.title = sh["name"][:40]
+                ch.height, ch.width = 8, 16
+                data_cols = [ci for ci in range(2, len(rows[0]) + 1)
+                             if any(isinstance(ws.cell(row=r_, column=ci).value, (int, float)) or
+                                    str(ws.cell(row=r_, column=ci).value or "").startswith("=") for r_ in range(top + 1, row))]
+                pct = [ci for ci in data_cols if "%" in str(ws.cell(row=top + 1, column=ci).number_format)]
+                tot_col = [ci for ci in data_cols if re.search(r"(합계|총계|총액|^계$|total|sum)", plain(rows[0][ci - 1]), re.I)]
+                keep = [ci for ci in data_cols if ci not in pct and ci not in tot_col]
+                data_cols = keep or data_cols      # 비율·합계 열은 다른 값 열이 있으면 차트에서 뺀다
+                last = row - 1
+                if len(rows) > 3 and plain(rows[-1][0]).replace(" ", "") in ("합계", "총계", "계", "total", "Total"):
+                    last -= 1           # 합계 행은 차트에서 뺀다
+                if isinstance(ch, PieChart):
+                    data_cols = data_cols[:1]
+                for ci in data_cols:
+                    ch.add_data(Reference(ws, min_col=ci, min_row=top, max_row=last), titles_from_data=True)
+                ch.set_categories(Reference(ws, min_col=1, min_row=top + 1, max_row=last))
+                if data_cols:
+                    ws.add_chart(ch, f"{get_column_letter(len(rows[0]) + 2)}{top}")
+            row += 1
+        for n in sh["notes"]:
+            c = ws.cell(row=row, column=1, value=n)
+            c.font = Font(name=FONT, size=10, italic=True, color="%02X%02X%02X" % MUTED)
+            row += 1
+        for ci, w in widths.items():
+            ws.column_dimensions[get_column_letter(ci)].width = max(8, w)
+    wb.properties.title = title
+    wb.properties.creator = "ADDi+"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), names
+
+
+def build_csv(md: str) -> tuple[bytes, list[str]]:
+    """원고의 첫 표 → CSV(엑셀에서 한글이 안 깨지게 BOM). 표가 없으면 목록을 한 열로."""
+    import csv
+    tbls = tables_of(md)
+    rows = [[plain(c) for c in r] for r in tbls[0]] if tbls else [[plain(b.text)] for b in parse(md) if b.kind in ("bullet", "number", "para")]
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\r\n").writerows(rows)
+    heads = ([f"열: {', '.join(rows[0][:8])}{' …' if len(rows[0]) > 8 else ''}", f"데이터 {max(0, len(rows) - 1)}행"]
+             if rows else ["빈 표"])
+    return b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"), heads
+
+
+def build_md(md: str) -> tuple[bytes, list[str]]:
+    return (md.strip() + "\n").encode("utf-8"), [plain(b.text) for b in parse(md) if b.kind == "heading"]
+
+
+# ================================================================ PDF
+FONT_FILES = [   # (보통, 굵게) — Windows 맑은 고딕이 기본, 없으면 다른 한글 글꼴
+    (r"C:\Windows\Fonts\malgun.ttf", r"C:\Windows\Fonts\malgunbd.ttf"),
+    ("/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"),
+    ("/Library/Fonts/AppleGothic.ttf", ""), ("/System/Library/Fonts/Supplemental/AppleGothic.ttf", ""),
+]
+
+
+def _pdf_fonts() -> tuple[str, str]:
+    import os
+    extra = os.environ.get("ADDI_PDF_FONT", "")
+    cands = ([(extra, os.environ.get("ADDI_PDF_FONT_BOLD", ""))] if extra else []) + FONT_FILES
+    windir = os.environ.get("WINDIR")
+    if windir:
+        cands.insert(0, (os.path.join(windir, "Fonts", "malgun.ttf"), os.path.join(windir, "Fonts", "malgunbd.ttf")))
+    for reg, bold in cands:
+        if reg and os.path.isfile(reg):
+            return reg, bold if bold and os.path.isfile(bold) else ""
+    raise RuntimeError("PDF에 쓸 한글 글꼴(맑은 고딕)을 찾지 못했습니다. Word 문서로 만든 뒤 PDF로 저장해 보세요.")
+
+
+def build_pdf(md: str) -> tuple[bytes, list[str]]:
+    """마크다운 원고 → (A4 PDF 바이트, 제목 목록). 한글 글꼴(맑은 고딕)을 넣는다."""
+    from fpdf import FPDF
+    from fpdf.fonts import FontFace
+
+    reg, bold = _pdf_fonts()
+
+    class Doc(FPDF):
+        def footer(self):
+            self.set_y(-14)
+            self.set_font("K", size=8.5)
+            self.set_text_color(*MUTED)
+            self.cell(0, 8, str(self.page_no()), align="C")
+
+    pdf = Doc(format="A4")
+    pdf.set_margins(20, 20, 20)
+    pdf.set_auto_page_break(True, 20)
+    pdf.add_font("K", "", reg)
+    pdf.add_font("K", "B", bold or reg)
+    pdf.add_page()
+    W = pdf.epw
+
+    def md_text(text: str) -> str:
+        """굵게만 남기고(**), fpdf 마크다운 기호와 겹치는 글자는 풀어 쓴다."""
+        out = []
+        for t, st in runs(text):
+            t = t.replace("--", "–").replace("__", "_")
+            out.append(f"**{t}**" if st.get("bold") and t.strip() else t)
+        return "".join(out)
+
+    def para(text, size=10.5, color=INK, indent=0.0, lh=1.55, fill=None):
+        pdf.set_font("K", size=size)
+        pdf.set_text_color(*color)
+        pdf.set_x(pdf.l_margin + indent)
+        if fill:
+            pdf.set_fill_color(*fill)
+        pdf.multi_cell(W - indent, size * 0.3528 * lh, md_text(text), markdown=True, fill=bool(fill),
+                       new_x="LMARGIN", new_y="NEXT")
+
+    blocks = parse(md)
+    heads: list[str] = []
+    title = ""
+    if blocks and blocks[0].kind == "heading":
+        title = plain(blocks[0].text)
+        blocks = blocks[1:]
+        heads.append(title)
+        pdf.set_font("K", "B", 22)
+        pdf.set_text_color(*INK)
+        pdf.multi_cell(W, 11, title, new_x="LMARGIN", new_y="NEXT")
+        if blocks and blocks[0].kind == "para" and len(blocks[0].text) < 120:
+            para(blocks[0].text, 12, MUTED)
+            blocks = blocks[1:]
+        para(time.strftime("%Y. %m. %d."), 9, MUTED)
+        pdf.set_draw_color(*ACCENT)
+        pdf.set_line_width(0.6)
+        pdf.line(pdf.l_margin, pdf.get_y() + 2, pdf.l_margin + W, pdf.get_y() + 2)
+        pdf.ln(6)
+    for b in blocks:
+        if b.kind == "heading":
+            lv = max(1, min(b.level - 1 if title else b.level, 3))
+            size = {1: 15, 2: 12.5, 3: 11}[lv]
+            if pdf.get_y() > pdf.h - 45:
+                pdf.add_page()
+            pdf.ln(5 if lv == 1 else 3)
+            pdf.set_font("K", "B", size)
+            pdf.set_text_color(*(ACCENT if lv < 3 else INK))
+            pdf.multi_cell(W, size * 0.3528 * 1.5, plain(b.text), new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(1)
+            heads.append(plain(b.text))
+        elif b.kind == "para":
+            para(b.text)
+            pdf.ln(1.5)
+        elif b.kind in ("bullet", "number"):
+            ind = 4 + 6 * b.level
+            pdf.set_font("K", size=10.5)
+            pdf.set_text_color(*ACCENT)
+            pdf.set_x(pdf.l_margin + ind)
+            mark = "•" if b.kind == "bullet" else ""
+            if mark:
+                pdf.cell(4.5, 5.8, mark if b.level == 0 else "–")
+            para(b.text, indent=ind + (4.5 if mark else 0))
+            pdf.ln(0.5)
+        elif b.kind == "quote":
+            pdf.ln(1)
+            para(b.text, 10, (0x37, 0x41, 0x51), indent=2, fill=ACCENT_SOFT)
+            pdf.ln(2)
+        elif b.kind == "code":
+            pdf.set_font("K", size=9)
+            pdf.set_text_color(*INK)
+            pdf.set_fill_color(0xF3, 0xF4, 0xF6)
+            pdf.multi_cell(W, 4.6, b.text or " ", fill=True, new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(2)
+        elif b.kind == "table":
+            nc = max(1, len(b.rows[0]))
+            lens = [max(4, max(len(plain(r[c])) for r in b.rows)) for c in range(nc)]
+            tot = sum(min(x, 40) for x in lens)
+            pdf.set_font("K", size=9)
+            pdf.set_text_color(*INK)
+            pdf.set_draw_color(0xD1, 0xD5, 0xDB)
+            pdf.set_line_width(0.2)
+            head = FontFace(emphasis="BOLD", color=(255, 255, 255), fill_color=ACCENT)
+            with pdf.table(col_widths=tuple(min(x, 40) / tot for x in lens), headings_style=head, line_height=6,
+                           cell_fill_color=ACCENT_SOFT, cell_fill_mode="ROWS", text_align="LEFT") as t:
+                for r in b.rows:
+                    row = t.row()
+                    for c in range(nc):
+                        row.cell(plain(r[c]) if c < len(r) else "")
+            pdf.ln(3)
+    pdf.set_title(title)
+    pdf.set_author("ADDi+")
+    return bytes(pdf.output()), heads
+
+
+BUILDERS = {"pptx": build_pptx, "docx": build_docx, "xlsx": build_xlsx, "pdf": build_pdf, "md": build_md, "csv": build_csv}
+
+
+def prompt_for(fmt: str) -> str:
+    if fmt == "pptx":
+        return PPTX_PROMPT
+    if fmt in ("xlsx", "csv"):
+        p = XLSX_PROMPT.replace("Excel(.xlsx)", "CSV" if fmt == "csv" else "Excel(.xlsx)")
+        return p + ("\n- CSV는 표 하나만 들어갑니다. 수식·차트 없이 값으로 쓰세요." if fmt == "csv" else "")
+    name = {"docx": "Word(.docx)", "pdf": "PDF", "md": "Markdown(.md)"}[fmt]
+    return DOCX_PROMPT.replace("Word(.docx)", name)
+
+
 def build(fmt: str, md: str) -> tuple[bytes, list[str]]:
-    return build_pptx(md) if fmt == "pptx" else build_docx(md)
+    return BUILDERS[fmt](md)

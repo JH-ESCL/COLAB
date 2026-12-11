@@ -83,6 +83,9 @@ def answer_for(model: str, messages: list) -> tuple[str, str]:
             if "지금 문서의 원고" in str(messages[0]["content"]) else ""
         return "구성", ("```markdown\n# 3분기 성과 보고\n연구소 중간 보고\n\n---\n## 추진 배경\n- 사내 LLM 도입\n  - Qwen36 운영\n"
                       "> 노트: 짧게 설명\n\n---\n## 성과\n\n---\n## 다음 단계\n1. 확대 적용\n2. 교육" + extra + "\n```")
+    if "엑셀 표를 만드는 전문가" in str(messages[0].get("content")):
+        return "표 설계", ("# 예산\n## 분기별\n| 항목 | 금액(원) |\n|---|---|\n| 장비 | 1,200,000 |\n| 인건비 | 3,000,000 |\n"
+                         "| 합계 | =SUM(B2:B3) |\n> 차트: 막대\n부가세 별도")
     if "사내 문서를 작성하는 전문가" in str(messages[0].get("content")):
         sys_ctx = " ".join(m["content"] for m in messages if isinstance(m.get("content"), str))
         base = "3분기 성과 보고" if "3분기 성과 보고" in sys_ctx else "회의록"

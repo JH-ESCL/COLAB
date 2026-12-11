@@ -55,6 +55,19 @@ INTENT = [
     ("첨부한 문서 번역해줘", False, "chat"),
     ("보고서 작성해줘", False, "chat"),
     ("3번 슬라이드 빼줘", True, "app_edit"),
+    ("이 표 엑셀 파일로 만들어줘", False, "xlsx"),
+    ("예산표를 엑셀로 줘", False, "xlsx"),
+    ("export this as a spreadsheet", False, "xlsx"),
+    ("PDF로 뽑아줘", False, "pdf"),
+    ("PDF 문서로 만들어줘", False, "pdf"),
+    ("워드 문서를 PDF로 바꿔줘", False, "pdf"),
+    ("마크다운으로 정리해줘", False, "md"),
+    ("csv로 내보내줘", False, "csv"),
+    ("이 pdf 요약해줘", False, "chat"),
+    ("첨부한 엑셀 분석해줘", False, "chat"),
+    ("엑셀 수식 만들어줘", False, "chat"),
+    ("파이썬으로 엑셀 정리하는 프로그램 짜줘", False, "chat"),
+    ("엑셀 데이터를 차트로 보여줘", False, "app"),
 ]
 
 
@@ -106,6 +119,43 @@ class TestBuild(unittest.TestCase):
         xml = zipfile.ZipFile(io.BytesIO(data)).read("word/styles.xml").decode()
         self.assertIn('w:eastAsia="맑은 고딕"', xml)      # 한글 글꼴
 
+    def test_xlsx(self):
+        md = ("# 예산\n## 분기별\n| 항목 | 금액 | 합계 | 비중 |\n|---|---|---|---|\n| 장비 | 1,200,000 | =B2 | 35% |\n"
+              "| 교육 | 400 | =B3 | 12.5% |\n| 합계 | =SUM(B2:B3) | =SUM(C2:C3) | 100% |\n> 차트: 막대\n메모 문장\n## 일정\n| 단계 | 코드 |\n|---|---|\n| 도입 | 0101 |")
+        data, names = docgen.build_xlsx(md)
+        self.assertEqual(names, ["분기별", "일정"])
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data))
+        ws = wb["분기별"]
+        self.assertEqual((ws["B2"].value, ws["B2"].number_format), (1200000, "#,##0"))
+        self.assertEqual(ws["D3"].value, 0.125)
+        self.assertEqual(ws["B4"].value, "=SUM(B2:B3)")
+        self.assertEqual(ws["A6"].value, "메모 문장")
+        self.assertEqual(len(ws._charts), 1)
+        self.assertEqual(len(ws._charts[0].series), 1)        # 합계·비중 열은 차트에서 뺌
+        self.assertEqual(wb["일정"]["B2"].value, "0101")
+
+    def test_csv_md(self):
+        data, heads = docgen.build_csv("# t\n| a | b |\n|---|---|\n| 한글 | 1 |")
+        self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(data[3:].decode(), "a,b\r\n한글,1\r\n")
+        self.assertEqual(heads, ["열: a, b", "데이터 1행"])
+        data, heads = docgen.build_md("# 제목\n## 하나\n본문")
+        self.assertEqual((data.decode(), heads), ("# 제목\n## 하나\n본문\n", ["제목", "하나"]))
+
+    def test_pdf(self):
+        try:
+            docgen._pdf_fonts()
+        except RuntimeError:
+            self.skipTest("한글 글꼴 없음")
+        data, heads = docgen.build_pdf(MD.replace("---", "") + "\n```\ncode()\n```\n1. 번호")
+        self.assertTrue(data.startswith(b"%PDF"))
+        self.assertEqual(heads[0], "발표 제목")
+        from pypdf import PdfReader
+        text = PdfReader(io.BytesIO(data)).pages[0].extract_text()
+        self.assertIn("굵게", text)
+        self.assertNotIn("**", text)
+
     def test_clean_and_name(self):
         self.assertEqual(docgen.clean_source("네, 만들었습니다.\n```markdown\n# 제목\n- a\n- b\n```\n끝"), "# 제목\n- a\n- b")
         self.assertEqual(docgen.safe_name('a/b:c?', "pptx"), "a b c.pptx")
@@ -144,6 +194,17 @@ class TestDocChat(Base):
             p = Path(self.call("/api/save", {"file_id": d3["file"], "ask": True})["path"])
         self.assertEqual(p.suffix, ".docx")
         self.assertEqual(p.read_bytes()[:2], b"PK")
+
+    def test_excel_and_csv(self):
+        ev = self.call("/api/chat", {"text": "분기별 예산을 엑셀 파일로 만들어줘"})
+        doc = next(e for e in ev if e["t"] == "doc")["doc"]
+        self.assertEqual((doc["format"], doc["name"], doc["count"]), ("xlsx", "예산.xlsx", 1))
+        r, data = self.call(f"/api/files/{doc['file']}?k={self.core.token}", raw=True)
+        self.assertTrue(r.headers["Content-Type"].startswith("application/vnd.openxmlformats-officedocument.spreadsheetml"))
+        cid = ev[0]["conv_id"]
+        self.assertEqual(self.call("/api/route", {"text": "CSV로도 줘", "conv_id": cid})["kind"], "csv")
+        ev = self.call("/api/chat", {"text": "CSV로도 줘", "conv_id": cid})
+        self.assertEqual(next(e for e in ev if e["t"] == "doc")["doc"]["name"], "예산.csv")
 
     def test_plain_chat_not_doc(self):
         ev = self.call("/api/chat", {"text": "보고서 잘 쓰는 요령 알려줘"})

@@ -305,12 +305,13 @@ function aiEl(m, isLast) {
 
 // 슬라이드(.pptx)·Word(.docx) 결과: 저장(다른 이름으로 저장 창) · 열기(PowerPoint·Word로 바로)
 function docCard(d) {
-  const kind = d.format === "pptx" ? `슬라이드 ${d.count || 0}장` : "Word 문서";
+  const kind = { pptx: `슬라이드 ${d.count || 0}장`, xlsx: `Excel · 시트 ${d.count || 0}개`, pdf: "PDF 문서", md: "Markdown 문서", csv: "CSV 표" }[d.format] || "Word 문서";
+  const app = { pptx: "PowerPoint", xlsx: "Excel", pdf: "PDF 보기 프로그램", csv: "Excel", md: "기본 프로그램" }[d.format] || "Word";
   const kb = d.size ? ` · ${Math.max(1, Math.round(d.size / 1024))}KB` : "";
   return h("div", { class: "art-card doc-card", "data-file": d.file || "" },
-    h("span", { class: "a-ic", text: d.icon || (d.format === "pptx" ? "📊" : "📄") }),
+    h("span", { class: "a-ic", text: d.icon || "📄" }),
     h("span", { class: "a-tx" }, h("b", { text: d.name || "문서" }), h("span", { text: (d.version > 1 ? `버전 ${d.version} · ` : "") + kind + kb })),
-    h("button", { class: "btn small", text: "열기", title: d.format === "pptx" ? "PowerPoint로 열기" : "Word로 열기",
+    h("button", { class: "btn small", text: "열기", title: app + "로 열기",
       onclick: async () => { try { await api("files/open", { body: { file_id: d.file } }); } catch (e) { toast("열지 못했습니다: " + e.message); } } }),
     h("button", { class: "btn small primary", text: "저장", title: "저장할 위치 고르기", onclick: () => saveToDownloads({ file_id: d.file }) }));
 }
@@ -551,6 +552,10 @@ function updateRouteHint() {
     else if (r.kind === "app_edit" && S.roles.chat) hint.textContent = `🧩 ${r.prev ? "‘" + r.prev + "’" : "방금 만든 아티팩트"} 고치기`;
     else if (r.kind === "pptx" && S.roles.chat) hint.textContent = "📊 슬라이드(PowerPoint 파일)로 만들기";
     else if (r.kind === "docx" && S.roles.chat) hint.textContent = "📄 Word 문서 파일로 만들기";
+    else if (r.kind === "xlsx" && S.roles.chat) hint.textContent = "📗 Excel 파일로 만들기";
+    else if (r.kind === "pdf" && S.roles.chat) hint.textContent = "📕 PDF 파일로 만들기";
+    else if (r.kind === "md" && S.roles.chat) hint.textContent = "📝 Markdown 파일로 만들기";
+    else if (r.kind === "csv" && S.roles.chat) hint.textContent = "🧾 CSV 파일로 만들기";
     else if (r.kind === "doc_edit" && S.roles.chat) hint.textContent = `📄 ${r.prev ? "‘" + r.prev + "’" : "방금 만든 문서"} 고치기`;
     else if (r.kind === "image" && S.roles.image) hint.textContent = `🎨 그림 그리기 → ${S.roles.image}`;
     else hint.textContent = plain();
@@ -1388,6 +1393,8 @@ const BUILTIN_CMDS = [
   { name: "그림", description: "그림 그리기", prompt: "{{input}} 그림 그려줘" },
   { name: "슬라이드", description: "발표 자료를 PowerPoint 파일로", prompt: "{{input}} 슬라이드로 만들어줘" },
   { name: "워드", description: "Word 문서 파일로 정리", prompt: "{{input}} 워드 문서로 만들어줘" },
+  { name: "엑셀", description: "표·차트를 Excel 파일로", prompt: "{{input}} 엑셀 파일로 만들어줘" },
+  { name: "PDF", description: "PDF 문서 파일로", prompt: "{{input}} PDF로 만들어줘" },
   { name: "요약", description: "핵심만 세 줄로 요약", prompt: "다음 내용을 핵심만 세 줄로 요약해 줘:\n{{input}}" },
   { name: "번역", description: "한↔영 번역", prompt: "다음 글을 자연스럽게 번역해 줘 (한국어면 영어로, 그 외는 한국어로):\n{{input}}" },
 ];

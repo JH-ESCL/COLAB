@@ -221,6 +221,12 @@ def main():
         pg.keyboard.press("Enter")
         pg.wait_for_function("document.querySelectorAll('.msg.ai .doc-card').length === 2", timeout=15000)
         pg.wait_for_selector("#btn-send:not([hidden])")
+        pg.fill("#input", "예산을 엑셀 파일로도 만들어줘")
+        pg.wait_for_function("document.querySelector('#route-hint').textContent.includes('Excel')", timeout=5000)
+        pg.keyboard.press("Enter")
+        pg.wait_for_function("document.querySelectorAll('.msg.ai .doc-card').length === 3", timeout=15000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        assert "예산.xlsx" in pg.locator(".msg.ai .doc-card").last.inner_text(), "엑셀 카드"
         time.sleep(0.3)
         pg.screenshot(path=str(OUT / "16b_chat_doc.png"))
 

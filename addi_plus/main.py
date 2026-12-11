@@ -287,9 +287,17 @@ def smoke_test() -> int:
         opener.open(url + "static/" + f, timeout=10).read()
     srv.shutdown()
     import docgen        # 슬라이드·Word 만들기: python-pptx·python-docx 기본 서식 파일이 exe 안에 있어야 함
-    for fmt in ("pptx", "docx"):
-        data, heads = docgen.build(fmt, "# 점검\n부제\n\n---\n## 하나\n- 요점\n> 발표자 메모\n\n| a | b |\n|---|---|\n| 1 | 2 |")
-        assert data[:2] == b"PK" and heads, fmt
+    sample = "# 점검\n부제\n\n---\n## 하나\n- **요점**\n> 발표자 메모\n\n| a | b |\n|---|---|\n| 1 | 2,000 |\n> 차트: 막대"
+    for fmt in docgen.BUILDERS:
+        try:
+            data, heads = docgen.build(fmt, sample)
+        except RuntimeError as e:          # 이 PC에 한글 글꼴이 없으면 PDF만 건너뜀
+            if fmt != "pdf":
+                raise
+            print("PDF 건너뜀:", e)
+            continue
+        assert heads and data[:4] in (b"PK\x03\x04", b"%PDF") or fmt in ("md", "csv"), fmt
+        print("doc", fmt, len(data))
     print("SMOKE OK", len(st["tabs"]), "tabs")
     return 0
 

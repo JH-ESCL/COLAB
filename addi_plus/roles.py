@@ -80,11 +80,11 @@ _PPT_NOUN = (r"(슬라이드|프레젠테이션|프리젠테이션|발표\s?자�
 _DOCX_NOUN = r"(워드|word|docx|문서|한글\s?파일|\bdocument\b)"
 _DOC_VERB = r"(만들|만드|작성|정리|뽑아|생성|변환|바꿔|바꾸|옮겨|내보내|저장|짜\s?줘|짜\s?주|\bmake\b|\bcreate\b|\bwrite\b|\bturn\b|\bconvert\b|\bexport\b)"
 _PPT_RE = re.compile(_PPT_NOUN + r"[^\n]{0,16}?" + _DOC_VERB, re.I)
-_DOCX_RE = re.compile(_DOCX_NOUN + r"\s?(?:파일|형식|형태|문서)?\s?(?:로|으로|에)\s?[^\n]{0,10}?" + _DOC_VERB + r"|"
+_DOCX_RE = re.compile(_DOCX_NOUN + r"\s?(?:파일|형식|형태|문서)?\s?(?:로|으로|에)도?\s?[^\n]{0,10}?" + _DOC_VERB + r"|"
                       r"(워드|word|docx)[^\n]{0,16}?" + _DOC_VERB + r"|"
-                      r"(문서|보고서|기획서|회의록|제안서|계획서|매뉴얼|보도\s?자료)\s?(파일)\s?(?:로|으로)?\s?[^\n]{0,8}?" + _DOC_VERB + r"|"
+                      r"(문서|보고서|기획서|회의록|제안서|계획서|매뉴얼|보도\s?자료)\s?(파일)\s?(?:로|으로)도??\s?[^\n]{0,8}?" + _DOC_VERB + r"|"
                       r"(?:문서|document)\s?(?:를|을)?\s?(?:하나\s?)?(만들어|작성해|뽑아|생성해)", re.I)
-_GIVE = r"\s?(?:로|으로)\s?(?:줘|주세요|줄래|주라|부탁|받고\s?싶|받을\s?수|원해)"
+_GIVE = r"\s?(?:로|으로)도?\s?(?:줘|주세요|줄래|주라|부탁|받고\s?싶|받을\s?수|원해)"
 _PPT_RE2 = re.compile(_PPT_NOUN + _GIVE + r"|\b(make|create|build|write|prepare|turn|convert|export)\b[^\n]{0,40}?"
                       r"\b(slides?|deck|presentation|powerpoint|ppt|pptx)\b", re.I)
 _DOCX_RE2 = re.compile(r"(워드|word|docx|문서|문서\s?파일)" + _GIVE + r"|\b(make|create|write|prepare|turn|convert|export)\b[^\n]{0,40}?"
@@ -93,22 +93,50 @@ _DOC_NOT = re.compile(r"(html|웹\s?(페이지|슬라이드|화면)|아티팩트
                       r"(앱|어플|\bapp\b)\s?(?:을|를|하나)?\s?(?:만들|짜|개발))", re.I)
 
 
+# 그 밖의 내보내기 형식: 엑셀·PDF·마크다운·CSV ('○○ 파일로/로 만들어줘·저장해줘·뽑아줘'처럼 형식을 콕 집은 경우만)
+_FMT_NOUN = {
+    "xlsx": r"(엑셀|excel|xlsx|스프레드\s?시트|spreadsheet)",
+    "pdf": r"(pdf|피디에프)",
+    "md": r"(마크\s?다운|markdown|\.md\b|md\s?파일)",
+    "csv": r"(csv)",
+}
+_FMT_TAIL = (r"\s?(?:파일|시트|문서|형식|형태|표)?\s?(?:로|으로|에)도?\s?[^\n]{0,12}?" + _DOC_VERB + "|" +
+             r"\s?(?:파일|시트|표)\s?(?:을|를|하나|로)?\s?(?:만들|작성|생성|뽑아|저장|내보내)|" + _GIVE.replace("\\s?(?:로|으로)도?", "\\s?(?:파일)?\\s?(?:로|으로)도?"))
+_FMT_RE = {k: re.compile(v + "(?:" + _FMT_TAIL + ")", re.I) for k, v in _FMT_NOUN.items()}
+_FMT_EN = {k: re.compile(r"\b(make|create|write|export|save|convert|turn)\b[^\n]{0,40}?\b(" + w + r")\b", re.I)
+           for k, w in (("xlsx", "excel|xlsx|spreadsheet"), ("pdf", "pdf"), ("md", "markdown"), ("csv", "csv"))}
+_FMT_NOT = re.compile(r"(엑셀\s?(수식|함수|매크로)|vba|파이썬|python|코드)", re.I)
+DOC_FORMATS = ("pptx", "docx", "xlsx", "pdf", "md", "csv")
+
+
 def wants_doc(text: str) -> str:
-    """'슬라이드로 만들어줘' → 'pptx', '워드 문서로 정리해줘'·'문서로 만들어줘' → 'docx', 아니면 ''."""
+    """내보낼 파일 형식. '슬라이드로 만들어줘' → 'pptx', '문서로 만들어줘' → 'docx', '엑셀 파일로' → 'xlsx',
+    'PDF로 뽑아줘' → 'pdf', '마크다운으로' → 'md', 'CSV로' → 'csv', 아니면 ''.
+    여러 형식이 나오면 동사에 가까운(마지막에 나온) 형식('슬라이드 내용을 워드로 바꿔줘' → docx)."""
     t = text or ""
     if _DOC_NOT.search(t):
         return ""               # 'HTML 슬라이드 만들어줘'는 아티팩트
+    hits: dict[str, int] = {}
     ppt = _PPT_RE.search(t) or _PPT_RE2.search(t)
+    if ppt:
+        hits["pptx"] = ppt.start()
     docx = _DOCX_RE.search(t) or _DOCX_RE2.search(t)
-    if not (ppt or docx):
+    if docx:
+        w = re.search(r"(워드|word|docx)", t, re.I)
+        hits["docx"] = w.start() if w else docx.start()
+    if not _FMT_NOT.search(t):
+        for k in _FMT_RE:
+            m = _FMT_RE[k].search(t) or _FMT_EN[k].search(t)
+            if m:
+                hits[k] = m.start() if m.re is _FMT_RE[k] else m.start(2)
+    if not hits:
         return ""
     if _HOWTO.search(t) and not re.search(r"(만들어\s?줘|만들어\s?주세요|만들어\s?줄래|만들어\s?봐|정리해\s?줘|작성해\s?줘|"
-                                         r"바꿔\s?줘|변환해\s?줘|뽑아\s?줘)", t):
+                                         r"바꿔\s?줘|변환해\s?줘|뽑아\s?줘|저장해\s?줘|내보내\s?줘)", t):
         return ""               # 'PPT 만드는 법 알려줘'
-    word = re.search(r"(워드|word|docx)", t, re.I)
-    if ppt and word:            # 둘 다 있으면 먼저 나온 쪽 ('슬라이드 내용을 워드로' → pptx가 아니라 docx가 되도록 동사에 가까운 쪽)
-        return "docx" if word.start() > ppt.start() else "pptx"
-    return "pptx" if ppt else "docx"
+    if "docx" in hits and len(hits) > 1 and not re.search(r"(워드|word|docx)", t, re.I):
+        hits.pop("docx")        # 'PDF 문서로 만들어줘' → pdf ('문서'는 일반 명사)
+    return max(hits, key=hits.get)
 
 
 def wants_image(text: str) -> bool:
@@ -171,16 +199,19 @@ INTENT_PROMPT = """사용자 요청을 보고 ADDi+의 어떤 기능으로 처�
   차트·그래프·도표·다이어그램·순서도·시각화, 인터랙티브 화면 (HTML로 만들어 바로 실행)
 - SLIDES: 발표 자료·슬라이드·PPT 파일로 만들어 달라는 요청 (PowerPoint 파일)
 - DOCX: 보고서·기획서·회의록 등을 Word 문서 파일로 만들어 달라는 요청, 내용을 '문서로' 만들어 달라는 요청
+- XLSX: 엑셀(스프레드시트) 파일로 만들어 달라는 요청
+- PDF: PDF 파일로 만들어 달라는 요청
 - EDIT: 방금 만든 결과물(아래 '직전 결과물')을 고치거나 기능을 더해 달라는 요청{edit_note}
 - CHAT: 질문·설명·요약·번역·글쓰기 등 글로 답하면 되는 요청. 만드는 '방법'을 묻는 것, 파이썬·SQL·엑셀 수식 같은 코드를 짜 달라는 것도 CHAT
 직전 결과물: {prev}
 요청: {text}
-답은 IMAGE, ARTIFACT, SLIDES, DOCX, EDIT, CHAT 중 한 단어만 쓰세요. /no_think"""
+답은 IMAGE, ARTIFACT, SLIDES, DOCX, XLSX, PDF, EDIT, CHAT 중 한 단어만 쓰세요. /no_think"""
 
 
 def parse_intent(answer: str, has_prev_art: bool) -> str | None:
     a = (answer or "").upper()
-    for word, kind in (("ARTIFACT", "app"), ("SLIDES", "pptx"), ("DOCX", "docx"), ("EDIT", "app_edit"),
+    for word, kind in (("ARTIFACT", "app"), ("SLIDES", "pptx"), ("DOCX", "docx"), ("XLSX", "xlsx"), ("PDF", "pdf"),
+                       ("EDIT", "app_edit"),
                        ("IMAGE", "image"), ("CHAT", "chat")):
         if word in a:
             return "app" if kind == "app_edit" and not has_prev_art else kind
