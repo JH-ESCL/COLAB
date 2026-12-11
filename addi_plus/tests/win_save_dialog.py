@@ -48,13 +48,23 @@ def shot(name):
         log("사진 실패:", e)
 
 
-def find_dialog(timeout):
+def _dialogs():
     from pywinauto import Desktop
+    return Desktop(backend="win32").windows(class_name="#32770", visible_only=True)
+
+
+SAVE_TITLES = ("save as", "다른 이름으로 저장", "저장")
+
+
+def find_dialog(timeout, before=()):
+    """앱을 켠 뒤 새로 뜬 저장 창만 찾는다 (러너에 원래 떠 있던 창은 건너뜀)."""
     t0 = time.time()
     while time.time() - t0 < timeout:
-        for w in Desktop(backend="win32").windows(class_name="#32770", visible_only=True):
+        for w in _dialogs():
             title = w.window_text()
-            if title:
+            if w.handle in before or not title:
+                continue
+            if title.strip().lower() in SAVE_TITLES:
                 return w, title
         time.sleep(0.5)
     return None, ""
@@ -67,10 +77,13 @@ def main():
     app_id = Apps(home).add("내보내기 시험", APP, "⬇")["id"]
     target = Path(tempfile.mkdtemp(prefix="addi_save_")) / "saved_result.csv"
     log("ADDi+ 데이터 폴더:", home, "· 앱:", app_id)
+    before = {w.handle for w in _dialogs()}
+    if before:
+        log("이미 떠 있던 창:", [w.window_text() for w in _dialogs()])
     p = subprocess.Popen([str(EXE), "--tab", app_id], env=dict(os.environ, ADDI_HOME=str(home)))
     ok = False
     try:
-        dlg, title = find_dialog(90)
+        dlg, title = find_dialog(90, before)
         if not dlg:
             shot("no_dialog.png")
             log("실패: 90초 안에 저장 창이 뜨지 않았습니다.")
