@@ -191,61 +191,125 @@ def pick_instants(t, F, Mface, spec):
 
 
 def run_structure_stage(cfg, mbd, out_dir, log, quiet=True):
-    """임계 시각마다 조인트 반력을 구조 모델의 연결 면에 정적 하중(힘 + 모멘트)으로 넣어 응력 계산."""
-    from dynfem.run import run as run_fem
+    """임계 시각마다 조인트 하중을 구조 모델의 연결 면에 정적 하중(힘 + 면 중심 기준 모멘트)으로 넣어 응력 계산.
 
+    solver: step_fea (structural_fea/, 기본) 또는 dynfem (dynamics_fem/ 의 dynfem run)."""
     m2s = cfg["coupling"]["mbd_to_structure"]
+    solver = cfg["structure"]["solver"]
     base_in = cfg["structure"]["input"]
-    su = struct_length_unit(base_in)
+    su = struct_length_unit(base_in, solver)
     Ls, Lm = LENGTH[su], LENGTH[mbd["length_unit"]]
-    c_m, tags = interface_center(base_in, m2s["where"])
+    backend = _StepFeaBackend(base_in, m2s["where"], log) if solver == "step_fea" else _DynfemBackend(base_in, m2s["where"])
+    c_m, tags = backend.center_m, backend.faces
     P_m = mbd["joint_location"] * Lm + m2s["translate"] * Ls          # 조인트 위치 (구조 좌표, m)
     F, T = mbd["F_on_structure_N"], mbd["T_on_structure_Nm"]
     Mface = T + np.cross(P_m - c_m, F)                                # 면 중심 기준 모멘트 [N·m]
-    log(f"  구조: 연결 면 {tags}, 면 중심 {_v(c_m / Ls)} {su}, 조인트 위치 {_v(P_m / Ls)} {su}")
+    log(f"  구조 ({solver}): 연결 면 {tags}, 면 중심 {_v(c_m / Ls)} {su}, 조인트 위치 {_v(P_m / Ls)} {su}")
     inst = pick_instants(mbd["t"], F, Mface, m2s["instants"])
     cases = []
     for ins in inst:
         k = ins["index"]
-        st = copy.deepcopy(base_in)
-        loads = list(st.get("loads") or [])
-        loads.append({"name": "joint_force", "type": "force", "where": m2s["where"],
-                      "vector": F[k].tolist(), "time": {"type": "constant"}})
-        loads.append({"name": "joint_moment", "type": "moment", "where": m2s["where"],
-                      "vector": Mface[k].tolist(), "time": {"type": "constant"}})
-        st["loads"] = loads
-        st["analysis"] = {"static": {"multiplier": "peak"}}
-        probes = list(st.get("probes") or [])
-        probes.append({"name": "interface", "point": (c_m / Ls).tolist()})
-        st["probes"] = probes
         od = os.path.join(out_dir, "structure", _safe(ins["label"]))
-        o = dict(st.get("output") or {})
-        o["dir"] = od
-        st["output"] = o
         log(f"  구조 [{ins['label']}] t={ins['time']:.4g} s: F={_v(F[k])} N, M(면 중심)={_v(Mface[k])} N·m")
-        S = run_fem(st, quiet=quiet)
-        s = S["static"]
-        sf = s.get("safety_factor") or {}
-        case = {**ins, "F_N": F[k].tolist(), "M_face_Nm": Mface[k].tolist(),
-                "max_von_mises_MPa": s["max_von_mises_MPa"], "max_vm_location": s["max_vm_location"],
-                "max_displacement": s["max_displacement"], "interface_displacement": s["probes"]["interface"],
-                "reactions_N": s["reactions_N"], "safety_factor": sf, "dir": od, "mesh": S.get("mesh")}
-        log(f"        최대 von Mises {s['max_von_mises_MPa']:.5g} MPa, 최대 변위 {s['max_displacement']:.5g} {su}"
+        r = backend.solve(F[k], Mface[k], od, quiet)
+        case = {**ins, "F_N": F[k].tolist(), "M_face_Nm": Mface[k].tolist(), "dir": od, **r}
+        sf = case["safety_factor"]
+        log(f"        최대 von Mises {r['max_von_mises_MPa']:.5g} MPa, 최대 변위 {r['max_displacement']:.5g} {su}"
             + "".join(f", 안전계수({n}) {v['safety_factor']:.3g}" for n, v in sf.items()))
         if cfg["structure"].get("beam_check"):
-            case["beam_check"] = beam_check(cfg["structure"]["beam_check"], F[k], Mface[k], su, base_in)
+            case["beam_check"] = beam_check(cfg["structure"]["beam_check"], F[k], Mface[k], su, backend.E_Pa)
             b = case["beam_check"]
             log(f"        보 이론: 끝단 변위 {b['tip_disp']:.5g} {su} (FE {case['interface_displacement'][b['_k']]:.5g}), "
                 f"뿌리 공칭 굽힘+축응력 {b['sigma_root_MPa']:.5g} MPa")
         cases.append(case)
     return {"cases": cases, "interface_center_m": c_m, "interface_surfaces": tags, "M_face_Nm": Mface,
-            "length_unit": su}
+            "length_unit": su, "solver": solver}
 
 
-def beam_check(spec, F, Mtip, su, st_input):
+class _DynfemBackend:
+    """dynamics_fem 의 dynfem run (정적). 입력 단위는 geometry.unit, 하중 벡터는 N / N·m."""
+
+    def __init__(self, st_input, where):
+        self.inp, self.where = st_input, where
+        self.center_m, self.faces = interface_center(st_input, where)
+        self.E_Pa = float((st_input.get("materials") or [{}])[0].get("E", 210e9))
+        self.su = struct_length_unit(st_input)
+
+    def solve(self, F, M, od, quiet):
+        from dynfem.run import run as run_fem
+
+        Ls = LENGTH[self.su]
+        st = copy.deepcopy(self.inp)
+        loads = list(st.get("loads") or [])
+        loads.append({"name": "joint_force", "type": "force", "where": self.where,
+                      "vector": F.tolist(), "time": {"type": "constant"}})
+        loads.append({"name": "joint_moment", "type": "moment", "where": self.where,
+                      "vector": M.tolist(), "time": {"type": "constant"}})
+        st["loads"] = loads
+        st["analysis"] = {"static": {"multiplier": "peak"}}
+        st["probes"] = list(st.get("probes") or []) + [{"name": "interface", "point": (self.center_m / Ls).tolist()}]
+        st["output"] = dict(st.get("output") or {}, dir=od)
+        S = run_fem(st, quiet=quiet)
+        s = S["static"]
+        R = sum(np.asarray(v, float) for v in s["reactions_N"].values())
+        return {"max_von_mises_MPa": s["max_von_mises_MPa"], "max_vm_location": s["max_vm_location"],
+                "max_displacement": s["max_displacement"], "interface_displacement": s["probes"]["interface"],
+                "reaction_total_N": R.tolist(), "safety_factor": s.get("safety_factor") or {},
+                "vm_image": "static_von_mises.png", "mesh": S.get("mesh")}
+
+
+class _StepFeaBackend:
+    """structural_fea 의 step_fea (Tet10 선형 정적). 단위 mm·N·MPa. 메시는 한 번 만들어 임계 시각마다 재사용."""
+
+    def __init__(self, st_input, where, log):
+        from structural_fea.api import DEFAULT_MATERIAL, StructuralModel
+        import step_fea as SF
+
+        self.SF, self.inp, self.where = SF, st_input, where
+        self.model = StructuralModel(st_input["step_file"], st_input.get("mesh_size"))
+        X, bd = self.model.X, self.model.bd
+        self.tol = 1e-4 * np.linalg.norm(X.max(0) - X.min(0)) + 1e-6
+        m = SF.select(bd, X, where, self.tol)
+        if not m.any():
+            raise ValueError(f"coupling.mbd_to_structure.where {where} 에 해당하는 면이 없습니다 (step_fea 선택자).")
+        A = bd["area"][m]
+        self.mask = m
+        self.center_m = (bd["cen"][m] * A[:, None]).sum(0) / A.sum() * 1e-3
+        self.faces = sorted(int(f) for f in np.unique(bd["fid"][m]))
+        self.mat = dict(DEFAULT_MATERIAL, **(st_input.get("material") or {}))
+        self.E_Pa = float(self.mat["E"]) * 1e6
+        log(f"  구조 메시 (step_fea): 절점 {len(X):,}, 요소 {len(self.model.T):,}, 요소 크기 {self.model.mesh_size:.3g} mm")
+
+    def solve(self, F, M, od, quiet):
+        SF, md = self.SF, self.model
+        cfg = {"material": self.mat, "supports": self.inp["supports"],
+               "loads": list(self.inp.get("loads") or []) + [
+                   {"name": "joint", "select": self.where, "force": F.tolist(), "moment": (M * 1e3).tolist()}]}
+        if self.inp.get("gravity") is not None:
+            cfg["gravity"] = self.inp["gravity"]
+        if self.inp.get("plot"):
+            cfg["plot"] = self.inp["plot"]
+        res = SF.analyze(md.X, md.T, md.bd, cfg, md.mesh_size, os.path.basename(md.step_path), log=lambda *a, **k: None)
+        os.makedirs(od, exist_ok=True)
+        summ = res["summary"]
+        if self.inp.get("plots", True):
+            SF.plot_results(md.X, res["U"], res["vm"], md.bd, res["sup"], res["loads"], cfg, od, False, summ)
+        SF.save_results(md.X, res, od)
+        U3 = res["U"].reshape(-1, 3)
+        nodes = np.unique(md.bd["tri"][self.mask])
+        sf = summ.get("안전율 (항복/최대 von Mises)")
+        return {"max_von_mises_MPa": float(res["vm"].max()), "max_vm_location": md.X[res["vm"].argmax()].tolist(),
+                "max_displacement": float(res["um"].max()), "interface_displacement": U3[nodes].mean(0).tolist(),
+                "reaction_total_N": summ["반력 합계 (N)"], "equilibrium_error_N": summ["평형 오차 (N)"],
+                "safety_factor": {str(self.mat.get("name", "material")): {"safety_factor": sf}} if sf else {},
+                "vm_image": "02_von_Mises_응력.png",
+                "mesh": {"nodes": int(len(md.X)), "elements": int(len(md.T)), "element_type": "tet10"}}
+
+
+def beam_check(spec, F, Mtip, su, E_default):
     """외팔보(뿌리 고정, 끝단 = 연결 면) 이론값: 굽힘축 방향 끝단 변위, 뿌리 공칭 응력.
 
-    spec: {A, I, c, length (구조 단위), axis: 기둥 축 x|y|z, bending: 굽힘 모멘트 축 x|y|z, E [Pa] (기본 재료)}
+    spec: {A, I, c, length (구조 단위), axis: 기둥 축 x|y|z, bending: 굽힘 모멘트 축 x|y|z, E [Pa] (생략 시 구조 재료)}
     """
     ax = "xyz".index(spec.get("axis", "z"))
     bx = "xyz".index(spec.get("bending", "y"))
@@ -253,7 +317,7 @@ def beam_check(spec, F, Mtip, su, st_input):
     Ls = LENGTH[su]
     A, I, c, Lb = (float(spec[k]) for k in ("A", "I", "c", "length"))
     A, I, c, Lb = A * Ls ** 2, I * Ls ** 4, c * Ls, Lb * Ls
-    E = float(spec.get("E") or (st_input.get("materials") or [{}])[0].get("E", 210e9))
+    E = float(spec.get("E") or E_default)            # [Pa]
     e = np.zeros(3)
     e[ax] = Lb
     sgn = np.cross(np.eye(3)[ax], np.eye(3)[dx])[bx]   # 끝단 모멘트(bx 축)가 dx 방향 처짐을 만드는 부호

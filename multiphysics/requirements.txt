@@ -4,5 +4,6 @@ matplotlib>=3.7
 gmsh>=4.11
 meshio>=5.3
 pyyaml>=6.0
+pyamg>=5.0         # step_fea 반복 해법
 pytest>=7
 numba>=0.58      # 선택: 공력 영향계수 계산 가속

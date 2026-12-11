@@ -2,9 +2,9 @@ name: test-multiphysics
 
 on:
   push:
-    paths: ["multiphysics/**", "aero_analysis/**", "dynamics_fem/**", ".github/workflows/test-multiphysics.yml"]
+    paths: ["multiphysics/**", "aero_analysis/**", "dynamics_fem/**", "structural_fea/**", ".github/workflows/test-multiphysics.yml"]
   pull_request:
-    paths: ["multiphysics/**", "aero_analysis/**", "dynamics_fem/**", ".github/workflows/test-multiphysics.yml"]
+    paths: ["multiphysics/**", "aero_analysis/**", "dynamics_fem/**", "structural_fea/**", ".github/workflows/test-multiphysics.yml"]
   workflow_dispatch:
 
 jobs:
@@ -22,3 +22,5 @@ jobs:
         run: pip install -r multiphysics/requirements.txt
       - name: Coupled analysis tests
         run: python -m pytest multiphysics/tests -q
+      - name: Structural solver tests (step_fea)
+        run: python -m pytest structural_fea/tests -q

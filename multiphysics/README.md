@@ -8,12 +8,12 @@ STEP 형상을 공력 해석 → 다물체 동역학 → 구조 FEM 으로 **단
       │                                  │                                  │
  ┌────▼─────────────┐  F, M (작용점)  ┌────▼──────────────────┐  조인트 반력  ┌────▼─────────────────┐
  │ 1. 공력           │ ─────────────► │ 2. 다물체 동역학       │ ───────────► │ 3. 구조 FEM          │
- │ aero_analysis    │  × (V(t)/V0)²  │ dynfem mbd            │  + 연결 스프링 │ dynfem run (정적)    │
+ │ aero_analysis    │  × (V(t)/V0)²  │ dynfem mbd            │  + 연결 스프링 │ step_fea (정적)      │
  │ 패널법 + 표면마찰  │   돌풍 이력     │ 강체·조인트·스프링      │  임계 시각     │ Tet10, von Mises     │
  └──────────────────┘                └───────────────────────┘              └──────────────────────┘
 ```
 
-세 솔버는 이 저장소의 `aero_analysis/`, `dynamics_fem/` 을 그대로 쓰고, 이 폴더는 단계 사이의
+솔버는 이 저장소의 `aero_analysis/`, `dynamics_fem/`, `structural_fea/` (step_fea) 를 그대로 쓰고, 이 폴더는 단계 사이의
 **하중 전달(단위·좌표·작용점·부호)** 과 결과 정리만 담당합니다.
 
 ## 실행
@@ -23,7 +23,7 @@ pip install -r requirements.txt
 cd examples/wing_pylon
 python make_geometry.py                     # wing.step, pylon.step 생성 (저장소에 이미 있음)
 python ../../run_coupled.py wing_pylon.yaml # 약 1~2 분 → results/report.md
-python -m pytest ../../tests -q             # 검증 (약 1 분)
+python -m pytest ../../tests -q             # 검증 (약 2 분)
 ```
 
 Python 에서:
@@ -40,7 +40,7 @@ S["structure"]["cases"][0]["max_von_mises_MPa"]
 |---|---|
 | 공력 | NACA 0012 직사각형 날개 (시위 800 mm, 스팬 3200 mm), V0 = 30 m/s, α = 6°, 패널 약 2900개 |
 | 동역학 | 날개 (STEP 에서 질량특성, 약 20 kg) — 힌지(40 % 시위, y축 회전) + 비틀림 스프링(피치 8 Hz) — 지면. 돌풍 30 → 40 → 30 m/s (0.1~0.25 s) |
-| 구조 | H-100×100×6×8 기둥 (높이 950 mm, S275), 바닥 고정, 꼭대기 면에 힌지 하중 |
+| 구조 | H-100×100×6×8 기둥 (높이 950 mm, SS275), 바닥 고정, 꼭대기 면에 힌지 하중. step_fea Tet10 (절점 약 6.5만) |
 
 결과 (`examples/wing_pylon/results/report.md`):
 
@@ -50,8 +50,9 @@ S["structure"]["cases"][0]["max_von_mises_MPa"]
 | 정상 상태 → 돌풍 최대 동압 배율 | 1.78 |
 | 구조가 받는 최대 힘 (양력 − 무게) | 794 N |
 | 연결 면 최대 모멘트, 동적 증폭 | 122 N·m, 1.07 |
-| 기둥 최대 von Mises / 안전계수 | 3.66 MPa / 75 |
-| 기둥 끝단 변위: FE vs 외팔보 이론 | 0.0896 vs 0.0889 mm (+0.8 %) |
+| 기둥 최대 von Mises / 안전계수 (step_fea) | 3.55 MPa / 77.5 |
+| 기둥 끝단 변위: step_fea vs 외팔보 이론 | 0.0920 vs 0.0911 mm (+1.0 %) |
+| 같은 하중을 dynfem 으로 풀었을 때 | 3.66 MPa, 끝단 변위 +0.8 % (E 210 GPa) |
 
 | 공력 하중 이력 | 구조로 넘기는 하중과 임계 시각 |
 |---|---|
@@ -59,7 +60,7 @@ S["structure"]["cases"][0]["max_von_mises_MPa"]
 
 | 표면 Cp | 날개 피치 응답 | 기둥 von Mises |
 |---|---|---|
-| ![](examples/wing_pylon/results/aero/01_surface_cp.png) | ![](examples/wing_pylon/results/02_joint_angle.png) | ![](examples/wing_pylon/results/structure/max_moment/static_von_mises.png) |
+| ![](examples/wing_pylon/results/aero/01_surface_cp.png) | ![](examples/wing_pylon/results/02_joint_angle.png) | ![](examples/wing_pylon/results/structure/max_moment/02_von_Mises_응력.png) |
 
 ## 입력 파일
 
@@ -71,7 +72,8 @@ S["structure"]["cases"][0]["max_von_mises_MPa"]
 | `aero` | `input` | `aero_analysis` 입력 (`run_aero.py` 와 같은 형식). `reference.moment_center` 는 작용점으로 자동 설정 |
 | | `roi` | 합력을 넘길 영역 이름 (기본 `total`) |
 | `mbd` | `input` | `dynfem mbd` 입력. 공력 하중 `aero_force`·`aero_moment` 가 자동 추가됨. `analysis.dynamic` 필수, `analysis.static: true` 권장 (정상 하중에서 평형 후 시작) |
-| `structure` | `input` | `dynfem run` 입력 (형상·메시·재료·구속). 연결 면 하중과 정적 해석이 자동 설정됨 |
+| `structure` | `solver` | `step_fea` (기본, `structural_fea/`) 또는 `dynfem` (`dynamics_fem/` 의 `dynfem run`) |
+| | `input` | step_fea: `{step_file, mesh_size (mm), material: {E (MPa), nu, yield}, supports: [{name, select, fix}], loads, gravity}`. dynfem: `dynfem run` 입력 (예: `examples/wing_pylon/structure_dynfem.yaml`). 연결 면 하중과 정적 해석은 자동 추가 |
 | | `beam_check` | (선택) 외팔보 이론 비교: `A, I, c, length` (구조 단위), `axis`(기둥 축), `bending`(모멘트 축) |
 | `coupling.aero_to_mbd` | `part`, `point` | 공력 하중을 받을 MBD 부품과 작용점 [MBD 길이 단위] |
 | | `frame` | `ground` (하중 방향 고정, 기본 권장) / `part` (부품 자세를 따라 회전) |
@@ -80,7 +82,7 @@ S["structure"]["cases"][0]["max_von_mises_MPa"]
 | `coupling.mbd_to_structure` | `joint` | 반력을 구조로 넘길 조인트 |
 | | `structure_side` | 구조가 조인트의 `j` (기본) 인지 `i` 인지 |
 | | `include_forces` | 같은 연결부의 힘 요소도 전달 (`auto`: 조인트와 같은 두 부품을 잇는 스프링·비틀림 스프링·부싱 모두) |
-| | `where` | 구조 모델의 연결 면 선택 (`dynfem` 형식: `plane`/`box`/`near`/`surfaces`) |
+| | `where` | 구조 모델의 연결 면 선택. step_fea: `{plane: [z, -50]}` / `{faces: [..]}` / `{box: [x0,y0,z0,x1,y1,z1]}`, dynfem: `{plane: {axis, value}}` / `box` / `near` / `surfaces` |
 | | `translate` | (선택) MBD 좌표 → 구조 좌표 평행이동 [구조 길이 단위] |
 | | `instants` | 정적 해석할 임계 시각: `max_force`, `max_moment` (연결 면 중심 기준), 또는 시각 숫자 |
 | `output` | `dir`, `dpi`, `plots` | 결과 폴더 등 |
@@ -101,10 +103,10 @@ S["structure"]["cases"][0]["max_von_mises_MPa"]
 | 돌풍 배율 이력 | 해석식 (V0+dV)²/V0², MBD 식과 파이썬 함수 | 일치 (2e-4) |
 | t = 0 구조 전달 하중 (정적 평형) | 날개 자유물체도: 공력 + 중력, 힌지 기준 모멘트 | 1e-3 이내 |
 | 공력 양력 | 양력선 이론 AR = 4 | CL 0.33~0.46 범위 |
-| 구조 끝단 변위 | 외팔보 Euler–Bernoulli | 5 % 이내 (예제 1 %) |
-| FE 바닥 반력 | 가한 연결 하중과 평형 | 1e-3 이내 |
+| 구조 끝단 변위 (step_fea, dynfem 각각) | 외팔보 Euler–Bernoulli | 5 % 이내 (예제 1 %) |
+| FE 바닥 반력 (step_fea, dynfem 각각) | 가한 연결 하중과 평형 | 1e-3 이내 |
 
-각 솔버 자체의 검증은 `aero_analysis/tests`, `dynamics_fem/tests` 에 있습니다.
+각 솔버 자체의 검증은 `aero_analysis/tests`, `dynamics_fem/tests`, `structural_fea/tests` 에 있습니다.
 
 ## 가정과 한계
 
@@ -120,7 +122,7 @@ multiphysics/
 ├─ run_coupled.py            명령행 실행기
 ├─ coupled/
 │  ├─ config.py              입력 읽기·검증, 단위, 동압 배율 이력 (LoadHistory)
-│  ├─ stages.py              공력 / MBD / 구조 단계, 하중 전달, 임계 시각 선택, 보 이론 비교
+│  ├─ stages.py              공력 / MBD / 구조(step_fea·dynfem 백엔드) 단계, 하중 전달, 임계 시각, 보 이론 비교
 │  ├─ pipeline.py            실행 순서, summary.json, report.md
 │  └─ plots.py               그림
 ├─ examples/wing_pylon/      예제 (형상 생성 스크립트, STEP, 입력, 결과)

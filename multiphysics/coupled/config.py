@@ -7,6 +7,7 @@ import os
 import numpy as np
 
 LENGTH = {"m": 1.0, "mm": 1e-3, "cm": 1e-2, "in": 0.0254, "ft": 0.3048}
+STRUCT_SOLVERS = ("step_fea", "dynfem")     # step_fea: structural_fea/ (mm·N·MPa), dynfem: dynamics_fem/ dynfem run
 
 
 def _read(path):
@@ -61,9 +62,15 @@ def load_coupled_config(path_or_dict):
 
     st, sbase = _sub_input(raw["structure"], base, "structure")
     st["_base_dir"] = sbase
-    solver = str(raw["structure"].get("solver", "dynfem")).lower()
-    if solver != "dynfem":
-        raise ValueError(f"structure.solver '{solver}' 미지원 (현재: dynfem)")
+    solver = str(raw["structure"].get("solver", "step_fea")).lower()
+    if solver not in STRUCT_SOLVERS:
+        raise ValueError(f"structure.solver '{solver}' 미지원 ({' / '.join(STRUCT_SOLVERS)})")
+    if solver == "step_fea":
+        if not st.get("step_file"):
+            raise ValueError("structure.input.step_file 을 지정하세요 (step_fea).")
+        st["step_file"] = _abs(st["step_file"], sbase)
+        if not st.get("supports"):
+            raise ValueError("structure.input.supports 에 지지 조건을 지정하세요 (step_fea).")
     cfg["structure"] = {"input": st, "solver": solver, "beam_check": raw["structure"].get("beam_check")}
 
     c = raw["coupling"]
@@ -100,7 +107,9 @@ def mbd_length_unit(mbd_input):
     return u
 
 
-def struct_length_unit(st_input):
+def struct_length_unit(st_input, solver="dynfem"):
+    if solver == "step_fea":
+        return "mm"                           # step_fea 는 항상 mm
     u = str((st_input.get("geometry") or {}).get("unit", "mm")).lower()
     if u not in LENGTH:
         raise ValueError(f"structure geometry.unit '{u}' 미지원")

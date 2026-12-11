@@ -12,8 +12,17 @@ import sys
 import gmsh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "aero_analysis", "examples"))
-from make_example_step import wing  # noqa: E402  (aero_analysis 의 NACA 날개 생성기 재사용)
+
+
+def _aero_wing():
+    """aero_analysis/examples/make_example_step.py 의 NACA 날개 생성기 (같은 이름 모듈과 섞이지 않게 경로로 읽음)."""
+    import importlib.util
+
+    p = os.path.join(HERE, "..", "..", "..", "aero_analysis", "examples", "make_example_step.py")
+    spec = importlib.util.spec_from_file_location("_aero_make_example_step", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.wing
 
 CHORD, SPAN = 800.0, 3200.0   # 날개 [mm]
 # H형강 치수 [mm]: 춤 H (x 방향), 플랜지 폭 B (y 방향), 웨브 두께 tw, 플랜지 두께 tf
@@ -26,6 +35,7 @@ def make(out_dir):
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
 
+    wing = _aero_wing()
     gmsh.model.add("wing")
     wing("0012", "0012", CHORD, CHORD, SPAN / 2, 0.0)
     gmsh.model.occ.synchronize()

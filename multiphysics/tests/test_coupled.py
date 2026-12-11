@@ -4,7 +4,7 @@
   2. 전체 파이프라인 (예제를 거칠게):
      - t=0 (정적 평형)에서 구조가 받는 하중 = 날개 자유물체도 (공력 + 중력), 힘 요소(스프링 토크) 포함
      - 공력 CL 이 양력선 이론 범위
-     - 구조 FEM 끝단 변위 = 외팔보 이론 (5 % 이내), FE 바닥 반력 = 가한 하중
+     - 구조 FEM 끝단 변위 = 외팔보 이론 (5 % 이내), FE 바닥 반력 = 가한 하중 (step_fea, dynfem 둘 다)
      - 결과 파일(summary.json, report.md, 그림) 생성
 """
 import copy
@@ -59,9 +59,18 @@ def test_pick_instants():
 
 
 # ---------------------------------------------------------------- 2. 전체 파이프라인
-@pytest.fixture(scope="module")
-def coarse(tmp_path_factory):
+@pytest.fixture(scope="module", params=["step_fea", "dynfem"])
+def coarse(request, tmp_path_factory):
+    """예제를 거칠게 실행. 구조 단계는 두 백엔드(step_fea, dynfem) 모두."""
     cfg = load_coupled_config(os.path.join(EX, "wing_pylon.yaml"))
+    if request.param == "dynfem":
+        import yaml
+
+        with open(os.path.join(EX, "structure_dynfem.yaml"), encoding="utf-8") as fh:
+            st = yaml.safe_load(fh)
+        st["_base_dir"] = EX
+        cfg["structure"].update(solver="dynfem", input=st)
+        cfg["coupling"]["mbd_to_structure"]["where"] = {"plane": {"axis": "z", "value": "max"}}
     if not os.path.exists(cfg["aero"]["input"]["geometry"]["step_file"]):
         sys.path.insert(0, EX)
         import make_geometry
@@ -70,7 +79,10 @@ def coarse(tmp_path_factory):
     cfg = copy.deepcopy(cfg)
     cfg["aero"]["input"]["geometry"]["mesh"].update(max_panels=1200)
     cfg["mbd"]["input"]["analysis"]["dynamic"].update(end_time=0.35, steps=140)
-    cfg["structure"]["input"]["mesh"]["size"] = 10
+    if request.param == "dynfem":
+        cfg["structure"]["input"]["mesh"]["size"] = 10
+    else:
+        cfg["structure"]["input"]["mesh_size"] = 10
     cfg["coupling"]["mbd_to_structure"]["instants"] = ["max_force"]
     cfg["output"]["dir"] = str(tmp_path_factory.mktemp("coupled"))
     S = run_coupled(cfg, quiet=True)
@@ -116,7 +128,7 @@ def test_structure_beam_theory_and_equilibrium(coarse):
         b = c["beam_check"]
         fe = c["interface_displacement"][b["_k"]]
         assert fe == pytest.approx(b["tip_disp"], rel=0.05)
-        R = np.asarray(c["reactions_N"]["base"])
+        R = np.asarray(c["reaction_total_N"])
         np.testing.assert_allclose(R, -np.asarray(c["F_N"]), atol=1e-3 * np.linalg.norm(c["F_N"]))
         assert c["max_von_mises_MPa"] > b["sigma_root_MPa"] * 0.9
 
@@ -130,3 +142,5 @@ def test_outputs_written(coarse):
     with open(os.path.join(od, "summary.json"), encoding="utf-8") as fh:
         js = json.load(fh)
     assert js["structure"]["cases"][0]["max_von_mises_MPa"] > 0
+    for c in js["structure"]["cases"]:
+        assert os.path.exists(os.path.join(c["dir"], c["vm_image"])), c["vm_image"]

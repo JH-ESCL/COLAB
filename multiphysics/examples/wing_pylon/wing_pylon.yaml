@@ -3,7 +3,7 @@
 #   공력   : NACA 0012 날개 (시위 800 mm, 스팬 3200 mm), V0 = 30 m/s, α = 6°  → 힌지 기준 힘·모멘트
 #   동역학 : 날개(강체) — 피치 힌지(revolute, y축) + 비틀림 스프링 — 지면(기둥 꼭대기)
 #            돌풍 V = 30 → 40 → 30 m/s (0.1~0.25 s) 동안의 피치 진동과 힌지 반력
-#   구조   : H-100x100x6x8 기둥 (높이 950 mm, 바닥 고정), 임계 시각의 힌지 반력을 꼭대기 면에 정적 하중으로
+#   구조   : H-100x100x6x8 기둥 (높이 950 mm, 바닥 고정), 임계 시각의 힌지 하중을 꼭대기 면에 정적 하중으로 (step_fea)
 #
 # 형상 만들기:  python make_geometry.py      실행:  python ../../run_coupled.py wing_pylon.yaml
 # 좌표 (모든 단계 공통 축): x = 앞→뒤(유동 방향), y = 오른쪽 날개, z = 위.  MBD·구조 길이 단위 mm.
@@ -40,15 +40,14 @@ mbd:                                    # dynfem mbd 입력 (공력 하중 force
       dynamic: {end_time: 0.8, steps: 400, integrator: LSODA}
     output: {animation: false, vtk: false}
 
-structure:                              # dynfem run 입력 (연결 면 하중은 자동 추가, 정적 해석)
-  solver: dynfem
-  input:
-    geometry: {step_file: pylon.step, unit: mm}
-    mesh: {size: 8, order: 2}
-    materials: [{name: s275}]
-    constraints:
-      - {name: base, type: fixed, where: {plane: {axis: z, value: min}}}
-    output: {vtk: false, animation: false}
+structure:                              # 구조 FEM: step_fea (structural_fea/, 기본) 또는 dynfem (structure_dynfem.yaml 참고)
+  solver: step_fea
+  input:                                # step_fea 입력 (mm·N·MPa). 연결 면 하중은 자동 추가, 선형 정적 해석
+    step_file: pylon.step
+    mesh_size: 8                        # mm (Tet10)
+    material: {name: SS275, E: 205000, nu: 0.3, yield: 275}
+    supports:
+      - {name: base, select: {plane: [z, -1000]}}     # 바닥 고정
   beam_check:                           # 선택: 외팔보 이론과 비교 (단면 성질은 make_geometry.section_properties)
     axis: z                             # 기둥 축
     bending: y                          # 굽힘 모멘트 축 (강축)
@@ -70,7 +69,7 @@ coupling:
   mbd_to_structure:
     joint: hinge                        # 이 조인트의 반력을 구조로
     structure_side: j                   # 구조 = 조인트의 J 쪽 (ground) → 반력 부호 반대
-    where: {plane: {axis: z, value: max}}   # 구조 모델의 연결 면 (기둥 꼭대기)
+    where: {plane: [z, -50]}            # 구조 모델의 연결 면 (기둥 꼭대기). dynfem 이면 {plane: {axis: z, value: max}}
     instants: [max_force, max_moment]   # 임계 시각 (숫자를 주면 그 시각)
 
 output:

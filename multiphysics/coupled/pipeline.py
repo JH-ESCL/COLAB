@@ -40,7 +40,7 @@ def run_coupled(config, quiet=False, make_plots=None):
     aero = run_aero_stage(cfg, od, log, make_plots=plots)
     log("[2/3] 다물체 동역학 (dynfem mbd)")
     mbd = run_mbd_stage(cfg, aero, od, log, quiet=True)
-    log("[3/3] 구조 FEM 정적 해석 (dynfem run)")
+    log(f"[3/3] 구조 FEM 정적 해석 ({cfg['structure']['solver']})")
     struct = run_structure_stage(cfg, mbd, od, log, quiet=True)
 
     files = []
@@ -78,7 +78,7 @@ def _summary(cfg, aero, mbd, struct):
                 **_daf(cfg, aero, mbd, struct),
                 "verify": mbd["summary"].get("verify"),
                 "max_constraint_error": mbd["summary"].get("dynamic", {}).get("max_constraint_error")},
-        "structure": {"length_unit": su, "interface_surfaces": struct["interface_surfaces"],
+        "structure": {"solver": struct["solver"], "length_unit": su, "interface_surfaces": struct["interface_surfaces"],
                       "interface_center": struct["interface_center_m"] / _L(su),
                       "cases": [{k: v for k, v in c.items() if k not in ("index",)} for c in struct["cases"]]},
     }
@@ -113,7 +113,7 @@ def _report(od, S, files):
     a, m, s = S["aero"], S["mbd"], S["structure"]
     su = s["length_unit"]
     L = [f"# 연동 해석 보고서 — {S['name']}", "",
-         "단방향 연동: **공력(패널법) → 다물체 동역학(dynfem mbd) → 구조 FEM(dynfem 정적)**", "",
+         f"단방향 연동: **공력(패널법) → 다물체 동역학(dynfem mbd) → 구조 FEM({s['solver']} 정적)**", "",
          "## 1. 공력", "",
          "| 항목 | 값 |", "|---|---|",
          f"| 받음각 / 자유류 속도 / 동압 | {a['alpha_deg']:g}° / {a['V0_mps']:.4g} m/s / {a['q0_Pa']:.4g} Pa |",
@@ -155,7 +155,7 @@ def _report(od, S, files):
         if os.path.basename(f).startswith("04"):
             L += [f"![{os.path.basename(f)}]({os.path.basename(f)})", ""]
     for c in s["cases"]:
-        rel = os.path.relpath(os.path.join(c["dir"], "static_von_mises.png"), od)
+        rel = os.path.relpath(os.path.join(c["dir"], c["vm_image"]), od)
         if os.path.exists(os.path.join(od, rel)):
             L += [f"**{c['label']}** von Mises 분포", "", f"![vm]({rel.replace(os.sep, '/')})", ""]
     L += ["## 가정과 한계", "",
