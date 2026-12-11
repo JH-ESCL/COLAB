@@ -196,19 +196,30 @@ def build_loads(cfg, X, T, bd, vol, tol):
         m = select(bd, X, L["select"], tol)
         if not m.any(): raise FEAError(f"하중 '{L.get('name','')}' 선택 결과가 비었습니다: {L['select']}")
         A = bd["area"][m]; mids = bd["tri"][m][:, 3:]
-        if "force" in L:                                    # 총 힘 (N) 을 면적에 고르게 분포
-            t = np.tile(np.asarray(L["force"], float) / A.sum(), (m.sum(), 1))
+        if "force" in L or "moment" in L:                   # 총 힘 (N) 을 면적에 고르게 분포
+            Fv = np.asarray(L.get("force", [0, 0, 0]), float)
+            t = np.tile(Fv / A.sum(), (m.sum(), 1))
+            if "moment" in L:                               # 모멘트 (N·mm): 면 도심 기준 선형 분포 표면력
+                c = (bd["cen"][m] * A[:, None]).sum(0) / A.sum()
+                Mv = np.asarray(L["moment"], float)
+                if "about" in L:                            # 다른 점 기준 모멘트 → 도심 기준으로 옮김
+                    Mv = Mv + np.cross(np.asarray(L["about"], float) - c, Fv)
+                rho = bd["cen"][m] - c
+                J = (A * (rho ** 2).sum(1)).sum() * np.eye(3) - (A[:, None, None] * rho[:, :, None] * rho[:, None, :]).sum(0)
+                if np.linalg.cond(J) > 1e12:
+                    raise FEAError(f"하중 '{L.get('name','')}': 면이 선(線)에 가까워 이 방향 모멘트를 걸 수 없습니다")
+                t = t + np.cross(np.linalg.solve(J, Mv), rho)
         elif "pressure" in L:                               # 압력 (MPa), + = 면을 누름
             t = -float(L["pressure"]) * bd["n"][m]
         else:
-            raise ValueError("하중에는 force 또는 pressure 가 필요합니다")
+            raise ValueError("하중에는 force, moment 또는 pressure 가 필요합니다")
         # 2차 삼각형 + 균일 표면력: 꼭짓점 0, 변 중앙 절점에 각각 면적/3
         for k in range(3):
             for d in range(3):
                 np.add.at(F, 3 * mids[:, k] + d, t[:, d] * A / 3)
         tot = (t * A[:, None]).sum(0)
         load_info.append(dict(name=L.get("name", "하중"), mask=m, total=tot, area=A.sum(),
-                              kind="force" if "force" in L else "pressure"))
+                              kind="force" if ("force" in L or "moment" in L) else "pressure"))
     g = cfg.get("gravity")
     if g is not None:
         rho = float(cfg["material"]["density"])

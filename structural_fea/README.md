@@ -86,10 +86,35 @@ python validate.py                      # 외팔보로 보 이론과 비교 (검
 - **지지 `fix`**: 막을 방향. 생략하면 x, y, z 모두 고정. 롤러는 `["z"]`처럼 일부만.
 - **하중**
   - `force`: 총 힘 [Fx, Fy, Fz] (N)을 선택 면적에 고르게 분포
+  - `moment`: 모멘트 [Mx, My, Mz] (N·mm). 선택 면의 도심을 기준으로 선형 분포 표면력으로 겁니다 (합력 0). `"about": [x, y, z]`를 주면 그 점 기준 모멘트로 보고 `force`와 함께 도심으로 옮깁니다. `force`와 함께 쓸 수 있습니다.
   - `pressure`: 면에 수직인 압력 (MPa), +는 면을 누르는 방향
 - **`gravity`**: 자중 (material.density 필요). 빼려면 줄을 지웁니다.
 - **`mesh.size`**: 요소 크기 (mm). 작을수록 정확하지만 느립니다. 생략하면 모델 대각선 길이의 1/30.
 - **`plot.views`**: [고도, 방위] 각도 두 개. **`vmax_stress`**: 색 범위 상한을 고정할 때 (예: 허용응력).
+
+## 파이썬에서 부르기 (연동 해석용)
+
+저장소 루트에서 `structural_fea` 패키지로 불러 씁니다. 그림은 그리지 않고 결과 값만 돌려줍니다.
+
+```python
+from structural_fea.api import StructuralModel, solve_step
+
+m = StructuralModel("structural_fea/bracket.step", mesh_size=4)   # 메시는 한 번만 만듦
+print(m.faces())                                                     # 면 번호 → 면적, 도심, 법선
+r = m.solve(
+    supports=[{"name": "벽", "select": {"plane": ["x", 0]}}],
+    loads=[{"name": "연결부", "select": {"plane": ["x", 140]},
+            "force": [0, 0, -2000], "moment": [0, 5.0e4, 0]}],
+    material={"E": 205000, "nu": 0.3, "yield": 275},
+)
+r["max_von_mises"], r["max_displacement"], r["safety_factor"]
+r["load_displacements"]["연결부"]     # 그 면의 평균 변위 [ux, uy, uz] (mm)
+```
+
+- `solve_step(step, supports, loads, material, mesh_size, gravity)`는 메시 생성과 풀이를 한 번에 합니다.
+- 반환값: `max_von_mises`, `max_von_mises_at`, `max_displacement`, `max_displacement_at`, `safety_factor`, `equilibrium_error`, `load_displacements`, `summary`, 그리고 절점 배열 `nodes`, `displacement`, `von_mises`, `stress`.
+- 잘못된 입력(지지 없음, 선택 결과 없음 등)은 `step_fea.FEAError`로 알려 줍니다.
+- 테스트: 저장소 루트에서 `python -m pytest structural_fea/tests -q` (외팔보 끝단 힘·모멘트를 보 이론과 비교, 브래킷 예제 회귀).
 
 ## 해석 방법과 검증
 
