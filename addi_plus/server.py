@@ -267,17 +267,31 @@ def chat_events(core: Core, body: dict):
     yield {"t": "meta", "conv_id": cid, "user_id": last["id"], "title": conv["title"]}
 
     chosen = body.get("model") or "auto"
-    # 앱·페이지·차트 만들기 요청 → HTML 아티팩트를 만들어 오른쪽 패널에 보여 줌
+    # 요청 의도: 그림 · 아티팩트(새로/고치기) · 일반 대화. 비슷한 말도 알아듣고, 애매하면 대화 모델에게 짧게 물어 본다.
+    t = last["content"]
     prev_art = last_artifact(core, st, conv)
-    if not has_img and (chosen == "app" or (chosen == "auto" and (
-            R.wants_app(last["content"]) or (prev_art and R.wants_app_edit(last["content"]))))):
-        t = last["content"]
-        yield from artifact_events(core, st, cid, last,
-                                   prev_art if prev_art and (R.wants_app_edit(t) or not R.wants_app(t)) else None)
+    kind = "chat"
+    if chosen == "app":
+        kind = "app_edit" if prev_art and (R.wants_app_edit(t) or not R.wants_app(t)) else "app"
+    elif chosen == "image":
+        kind = "image"
+    elif chosen == "auto" and not has_img:
+        kind, sure = R.intent(t, bool(prev_art))
+        if not sure and roles.get("chat"):
+            yield {"t": "status", "v": "요청을 살펴보는 중…"}
+            kind = classify_intent(core, t, prev_art) or kind
+        if kind == "image" and not roles.get("image"):
+            kind = "chat"
+    if has_img and kind in ("app", "app_edit") and chosen != "app":
+        kind = "chat"
+
+    # 앱·페이지·차트 만들기 요청 → HTML 아티팩트를 만들어 오른쪽 패널에 보여 줌
+    if kind in ("app", "app_edit"):
+        yield from artifact_events(core, st, cid, last, prev_art if kind == "app_edit" and prev_art else None)
         return
 
     # 그림 그리기 요청 → 이미지 생성 모델
-    if chosen == "image" or (chosen == "auto" and roles.get("image") and R.wants_image(last["content"]) and not has_img):
+    if kind == "image":
         if not roles.get("image"):
             yield {"t": "error", "v": "그림을 그릴 수 있는 모델(Z-Image 등)이 서버에 없습니다."}
             return
@@ -491,6 +505,33 @@ def _artifact_html(core: Core, st: Store, art: dict) -> str | None:
         except OSError:
             pass
     return core.apps.html(art["app_id"]) if art.get("app_id") else None
+
+
+_INTENT_CACHE: dict[tuple, str] = {}
+
+
+def classify_intent(core: Core, text: str, prev_art: dict | None) -> str | None:
+    """규칙으로 확실하지 않은 요청을 대화 모델에게 물어 의도를 고른다(짧은 답, 실패하면 None)."""
+    model = core.cfg.data["roles"].get("chat")
+    if not model:
+        return None
+    key = (model, text[:2000], bool(prev_art))
+    if key in _INTENT_CACHE:
+        return _INTENT_CACHE[key]
+    prev = f"{prev_art.get('icon', '')} {prev_art.get('name', '')}".strip() if prev_art else "없음"
+    prompt = R.INTENT_PROMPT.format(text=text[:2000], prev=prev,
+                                    edit_note="" if prev_art else " (지금은 직전 결과물이 없으므로 고르지 마세요)")
+    try:
+        ans = llm.complete(core.cfg.data["base_url"], core.cfg.api_key, model, [{"role": "user", "content": prompt}],
+                           temperature=0, max_tokens=300, timeout=20, **core.stream_args(model))
+    except llm.LLMError:
+        return None
+    kind = R.parse_intent(ans, bool(prev_art))
+    if kind:
+        if len(_INTENT_CACHE) > 500:
+            _INTENT_CACHE.clear()
+        _INTENT_CACHE[key] = kind
+    return kind
 
 
 def last_artifact(core: Core, st: Store, conv: dict) -> dict | None:
@@ -1061,6 +1102,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True})
         if head == "pylibs":
             return self._pylibs(method, seg[1:])
+        if head == "route" and method == "POST":         # 입력창 아래 안내: 이 말이면 어떤 기능으로 처리할지(규칙만, 빠름)
+            b = self.body()
+            st = core.store_for(b.get("incognito"))
+            conv = st.conv(str(b.get("conv_id") or "")) if b.get("conv_id") else None
+            prev = last_artifact(core, st, conv) if conv else None
+            kind, sure = R.intent(str(b.get("text") or ""), bool(prev), bool(b.get("has_img")))
+            return self.json({"kind": kind, "sure": sure, "prev": (prev or {}).get("name")})
         if seg == ["artifact", "app"] and method == "POST":
             b = self.body()
             st = core.store_for(b.get("incognito"))

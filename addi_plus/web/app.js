@@ -518,19 +518,26 @@ input.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 
+let routeSeq = 0, routeTimer = 0;
 function updateRouteHint() {
   const sel = $("#model-pick").value, hint = $("#route-hint");
   if (sel !== "auto") { hint.textContent = ""; return; }
   const hasImg = pending.some(f => f.kind === "image");
-  const v = input.value;
-  if (S.roles.chat && (/(앱|어플|프로그램|기능|도구|툴|계산기|위젯|대시보드|게임|타이머|변환기|생성기|메모장|체크리스트|차트|그래프|다이어그램|시각화|슬라이드|웹\s?사이트|홈페이지|페이지|폼|양식|퀴즈|시뮬레이션|시뮬레이터)\S{0,3}\s*(하나\s*|좀\s*|를\s*|을\s*)*(만들어|만들자|제작|짜\s?줘|개발해|생성해|구현해)/.test(v)
-      || /(차트|그래프|다이어그램|순서도|흐름도|플로\s?차트|조직도|시각화)\S{0,3}\s*(로\s*|으로\s*|를\s*|을\s*|좀\s*)*(그려|보여|시각화)/.test(v))) {
-    hint.textContent = "🧩 아티팩트로 만들어 옆에서 실행"; return;
-  }
-  const wantsImg = /그려\s?줘|그림\s?(을\s)?(그려|만들어)|이미지\s?(를\s)?(생성|만들어)/.test(input.value);
-  if (wantsImg && S.roles.image && !hasImg) hint.textContent = `🎨 그림 그리기 → ${S.roles.image}`;
-  else if (hasImg && S.roles.vision) hint.textContent = `🖼 이미지 → ${S.roles.vision}`;
-  else hint.textContent = S.roles.chat ? `→ ${S.roles.chat}` : "";
+  const text = input.value;
+  const plain = () => hasImg && S.roles.vision ? `🖼 이미지 → ${S.roles.vision}` : (S.roles.chat ? `→ ${S.roles.chat}` : "");
+  if (!text.trim()) { hint.textContent = plain(); return; }
+  clearTimeout(routeTimer);
+  const seq = ++routeSeq;
+  routeTimer = setTimeout(async () => {
+    let r;
+    try { r = await api("route", { body: { text, conv_id: curConv, incognito: incog, has_img: hasImg } }); } catch { return; }
+    if (seq !== routeSeq) return;
+    if (!r.sure && S.roles.chat) hint.textContent = "🤖 요청을 보고 알맞은 기능을 골라 답함";
+    else if (r.kind === "app" && S.roles.chat) hint.textContent = "🧩 아티팩트로 만들어 옆에서 실행";
+    else if (r.kind === "app_edit" && S.roles.chat) hint.textContent = `🧩 ${r.prev ? "‘" + r.prev + "’" : "방금 만든 아티팩트"} 고치기`;
+    else if (r.kind === "image" && S.roles.image) hint.textContent = `🎨 그림 그리기 → ${S.roles.image}`;
+    else hint.textContent = plain();
+  }, 180);
 }
 
 /* 첨부 */

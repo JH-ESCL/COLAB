@@ -73,6 +73,9 @@ def png(w=64, h=64, rgb=(91, 76, 240)) -> bytes:
 
 def answer_for(model: str, messages: list) -> tuple[str, str]:
     """(생각, 답변)"""
+    if "ADDi+의 어떤 기능으로" in str(messages[0].get("content")):
+        req = str(messages[0]["content"]).split("요청:", 1)[1]
+        return "분류", ("ARTIFACT" if ("화면" in req or "한눈에" in req) else "CHAT")
     if "다음에 입력할 가능성" in str(messages[0].get("content")):
         return "", "사용자: “예시도 하나 보여줘”" if "감사" not in str(messages[-1]["content"]) else ""
     if "제작 도우미" in str(messages[0].get("content")):

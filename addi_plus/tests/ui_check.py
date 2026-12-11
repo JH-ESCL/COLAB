@@ -75,7 +75,7 @@ def main():
         pg.wait_for_selector("#btn-send:not([hidden])")
         # 그림 그리기
         pg.fill("#input", "귀여운 로봇 마스코트 그려줘")
-        assert "Z-Image" in pg.inner_text("#route-hint")
+        pg.wait_for_function("document.querySelector('#route-hint').textContent.includes('Z-Image')", timeout=5000)
         pg.keyboard.press("Enter")
         pg.wait_for_selector(".gen-img", timeout=10000)
         pg.wait_for_selector("#btn-send:not([hidden])")
@@ -211,7 +211,7 @@ def main():
         pg.click(".tab[data-id=chat]")
         pg.click("#btn-new")
         pg.fill("#input", "간단한 계산기 만들어줘")
-        assert "아티팩트" in pg.inner_text("#route-hint"), pg.inner_text("#route-hint")
+        pg.wait_for_function("document.querySelector('#route-hint').textContent.includes('아티팩트')", timeout=5000)
         pg.keyboard.press("Enter")
         pg.wait_for_selector(".msg.ai .art-card", timeout=15000)
         pg.wait_for_selector("#a-panel:not([hidden])")

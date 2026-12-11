@@ -213,6 +213,14 @@ class TestAppMaker(Base):
         # 일반 질문은 아티팩트를 만들지 않음
         ev = self.call("/api/chat", {"text": "앱 만드는 법 알려줘", "no_tools": True})
         self.assertNotIn("artifact", [e["t"] for e in ev])
+        # 규칙으로 애매한 말 → 대화 모델이 의도를 골라 줌
+        ev = self.call("/api/chat", {"text": "한눈에 보이게 정리해서 화면으로 보여줘"})
+        self.assertIn("artifact", [e["t"] for e in ev])
+        # 입력창 안내
+        r = self.call("/api/route", {"text": "고양이 일러스트 하나 뽑아줘"})
+        self.assertEqual((r["kind"], r["sure"]), ("image", True))
+        r = self.call("/api/route", {"text": "버튼 더 크게 해줘", "conv_id": cid})
+        self.assertEqual((r["kind"], r["prev"]), ("app_edit", "계산기"))
 
     def test_code_adds_app(self):
         ws = tempfile.mkdtemp()
