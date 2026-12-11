@@ -1,0 +1,57 @@
+{
+ "설명": "H형강 캔틸레버: x=0 끝면 고정, x=1200 끝면에 아래로 20 kN. 단위 N, mm, MPa",
+ "step": "hbeam.step",
+ "material": {
+  "name": "구조용강 SS275",
+  "E": 205000,
+  "nu": 0.3,
+  "density": 7.85e-09,
+  "yield": 275
+ },
+ "mesh": {
+  "size": 10
+ },
+ "supports": [
+  {
+   "name": "벽 고정 (x=0 끝면)",
+   "select": {
+    "faces": [
+     21
+    ]
+   },
+   "fix": [
+    "x",
+    "y",
+    "z"
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "name": "끝단 하중 20 kN",
+   "select": {
+    "faces": [
+     22
+    ]
+   },
+   "force": [
+    0,
+    0,
+    -20000
+   ]
+  }
+ ],
+ "plot": {
+  "views": [
+   [
+    25,
+    -60
+   ],
+   [
+    -20,
+    -125
+   ]
+  ],
+  "deform_scale": "auto"
+ }
+}

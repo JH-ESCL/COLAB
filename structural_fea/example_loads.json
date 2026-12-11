@@ -1,0 +1,82 @@
+{
+  "설명": "L형 브래킷 예제. 단위 N, mm, MPa. 선택자: faces(면 번호), plane([축, 값]), box([x0,y0,z0,x1,y1,z1])",
+  "material": {
+    "name": "구조용강 SS275",
+    "E": 205000,
+    "nu": 0.3,
+    "density": 7.85e-09,
+    "yield": 275
+  },
+  "mesh": {
+    "size": 4.0
+  },
+  "supports": [
+    {
+      "name": "벽 고정면",
+      "select": {
+        "plane": [
+          "x",
+          0
+        ]
+      },
+      "fix": [
+        "x",
+        "y",
+        "z"
+      ]
+    }
+  ],
+  "loads": [
+    {
+      "name": "끝단 하중",
+      "select": {
+        "plane": [
+          "x",
+          140
+        ]
+      },
+      "force": [
+        0,
+        0,
+        -2000
+      ]
+    },
+    {
+      "name": "옆 미는 힘",
+      "select": {
+        "box": [
+          100,
+          40,
+          80,
+          140,
+          40,
+          100
+        ]
+      },
+      "force": [
+        0,
+        -300,
+        0
+      ]
+    }
+  ],
+  "gravity": [
+    0,
+    0,
+    -9810
+  ],
+  "plot": {
+    "views": [
+      [
+        25,
+        -55
+      ],
+      [
+        -20,
+        -125
+      ]
+    ],
+    "deform_scale": "auto"
+  },
+  "step": "bracket.step"
+}
