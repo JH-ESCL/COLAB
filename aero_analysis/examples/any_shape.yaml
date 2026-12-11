@@ -1,0 +1,35 @@
+# 아무 형상이나 해석하는 기본 틀 — 형상 파일과 속도만 바꾸면 됩니다. 나머지는 자동.
+#   python run_aero.py examples/any_shape.yaml
+# 설정 파일 없이:  python run_aero.py 내형상.step --velocity 30 [--type ground_vehicle] [--up=+y --forward=-z]
+
+geometry:
+  step_file: ahmed_25.step        # STEP / STP / IGES / IGS / BREP / STL
+  unit_scale: auto                # auto: STEP·IGES 는 파일에 적힌 단위, STL 은 크기로 추정 (숫자로 직접 지정 가능)
+  orientation:                    # 해석 좌표: x = 앞→뒤(유동 방향), y = 오른쪽, z = 위
+    forward: +x                   # 파일에서 앞→뒤 축 (+x -x +y -y +z -z)
+    up: +z                        # 파일에서 위 축 (y 가 위인 CAD 면 +y)
+    rotate_deg: [0, 0, 0]         # 추가 회전 [롤 x, 피치 y(+ 기수 들기), 요 z], 형상 중심 기준
+    translate: [0, 0, 0]          # [m]
+  mesh:
+    max_panels: 6000              # 요소 크기는 형상 크기에서 자동, 넘치면 자동으로 굵게
+
+flow:
+  velocity: 40.0                  # 또는 mach
+  alpha: 0.0
+
+analysis:
+  # 형상 종류: 아래 값들의 기본값을 정합니다 (직접 쓴 값이 우선)
+  #   auto           형상을 보고 판단 (날카로운 뒷전 → 양력 해석, 뭉툭한 뒷면 → 후면 압력 모델)
+  #   aircraft       항공기·날개·핀 달린 로켓 (양력 해석, 위 투영 기준 면적)
+  #   ground_vehicle 자동차·기차 (지면 효과, 후면 Cp -0.2, 정면 면적, α = 0)
+  #   ground_mounted 건물·구조물 (땅에 붙은 바닥면 제거 + 지면 효과, 후면 Cp -0.4)
+  #   bluff          공중의 뭉툭한 물체 (후면 Cp -0.4)
+  #   streamlined    비행선·동체 등 유선형 (후면 모델 끔)
+  body_type: ground_vehicle
+
+roi:
+  - {name: everything, type: all}
+
+output:
+  dir: results/any_shape
+  plots: [surface, roi, loads, cf]
