@@ -66,6 +66,7 @@ class Core:
         self.stops: dict[str, bool] = {}
         self.lock = threading.Lock()
         self.last_ping = 0.0
+        self.window_note = ""   # 앱 창 대신 브라우저로 열린 이유 (main.open_window)
         self.runs: dict[str, agent.Run] = {}
         self.py_env = agent.python_env(self.home)
         self.pip_lock = threading.Lock()
@@ -135,7 +136,8 @@ class Core:
                 "connected": bool(self.models), "roles": self.cfg.data["roles"], "role_labels": R.ROLE_LABEL,
                 "chat_models": [m["id"] for m in self.models if not any(x in m["id"].lower() for x in R.NOT_CHAT)],
                 "tabs": self.apps.tabs(), "commands": self.plugins.commands(),
-                "mcp_tools": self.mcp.mcp_tool_count(), "skills": len(self.mcp.skill_list()), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home)}
+                "mcp_tools": self.mcp.mcp_tool_count(), "skills": len(self.mcp.skill_list()), "python": self.py_env.get("system", ""), "author": AUTHOR, "version": VERSION, "home": str(self.home),
+                "window_note": self.window_note}
 
     def ctx_for(self, model: str) -> int | None:
         if self.cfg.data.get("context"):
@@ -923,6 +925,13 @@ class Handler(BaseHTTPRequestHandler):
         core = self.core
         seg = path[len("/api/"):].strip("/").split("/")
         head = seg[0]
+        if head == "window_retry" and method == "POST":   # 다음 실행 때 앱 창을 다시 시도
+            try:
+                (core.home / "use_browser").unlink()
+            except OSError:
+                pass
+            core.window_note = ""
+            return self.json({"ok": True})
         if head == "ping":
             core.last_ping = time.time()
             return self.json({"ok": True})

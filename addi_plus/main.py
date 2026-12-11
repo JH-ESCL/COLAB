@@ -13,6 +13,7 @@ import argparse
 import os
 import runpy
 import sys
+import threading
 import time
 import webbrowser
 from pathlib import Path
@@ -136,6 +137,114 @@ def run_python(argv: list[str]) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- 앱 창 (WebView2)
+WATCH_SEC = 30      # 이 시간 안에 화면이 서버에 신호를 보내지 않으면 흰 창으로 보고 브라우저로 바꾼다
+
+
+def startup_log(home: Path, msg: str):
+    """%LOCALAPPDATA%\\ADDi+\\logs\\startup.log — 흰 화면 등 실행 문제를 확인할 때 이 파일을 받는다."""
+    try:
+        d = home / "logs"
+        d.mkdir(exist_ok=True)
+        p = d / "startup.log"
+        if p.is_file() and p.stat().st_size > 200_000:
+            p.write_text("", encoding="utf-8")
+        with p.open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+def _webview2_registered() -> bool:
+    """pywebview와 같은 방법(레지스트리)으로 WebView2 런타임을 찾는다."""
+    try:
+        import winreg
+    except ImportError:
+        return False
+    key = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    for hive, sub in (("HKEY_CURRENT_USER", rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{key}"),
+                      ("HKEY_LOCAL_MACHINE", rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{key}")):
+        try:
+            with winreg.OpenKey(getattr(winreg, hive), sub) as k:
+                v = str(winreg.QueryValueEx(k, "pv")[0])
+                if v and v != "0.0.0.0":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _webview2_folder() -> str:
+    """레지스트리에 없어도 설치 폴더에 WebView2가 있으면 그 폴더(버전 폴더)를 돌려준다."""
+    def ver(p: Path):
+        try:
+            return tuple(int(x) for x in p.name.split("."))
+        except ValueError:
+            return (0,)
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        if not base:
+            continue
+        app = Path(base) / "Microsoft" / "EdgeWebView" / "Application"
+        found = sorted((d for d in app.glob("*") if (d / "msedgewebview2.exe").is_file()), key=ver)
+        if found:
+            return str(found[-1])
+    return ""
+
+
+def open_window(core, url: str, version: str) -> str:
+    """앱 창으로 연다. 창이 정상적으로 쓰이다 닫히면 "closed", 브라우저로 바꿔야 하면 "fallback"."""
+    home = core.home
+    flag = home / "use_browser"
+    if flag.exists():
+        startup_log(home, "이전에 앱 창이 표시되지 않아 브라우저로 엽니다 (정보 탭의 '앱 창으로 다시 시도'로 해제)")
+        core.window_note = "browser_saved"
+        return "fallback"
+    try:
+        import webview  # pywebview (Windows: Edge WebView2)
+        if os.name == "nt":
+            if not _webview2_registered():
+                folder = _webview2_folder()
+                startup_log(home, f"WebView2 레지스트리 없음 → 설치 폴더 {folder or '(없음)'}")
+                if folder:
+                    webview.settings["WEBVIEW2_RUNTIME_PATH"] = folder
+            import webview.platforms.winforms as wf   # 여기서 화면 엔진이 정해진다
+            startup_log(home, f"ADDi+ {version} · 화면 엔진: {wf.renderer}")
+            if wf.renderer != "edgechromium":     # IE(MSHTML) 엔진은 ADDi+ 화면을 못 그려 흰 창이 된다
+                core.window_note = "no_webview2"
+                return "fallback"
+        win = webview.create_window(f"ADDi+  v{version}", url, width=1320, height=860, min_size=(900, 600),
+                                    text_select=True)
+        state = {"fallback": False}
+
+        def watch():
+            t0 = time.time()
+            while time.time() - t0 < WATCH_SEC:
+                if core.last_ping:
+                    startup_log(home, f"화면 정상 표시 ({time.time() - t0:.1f}초)")
+                    return
+                time.sleep(0.5)
+            startup_log(home, f"{WATCH_SEC}초 동안 화면 신호 없음(흰 창) → 브라우저로 전환")
+            state["fallback"] = True
+            core.window_note = "white_window"
+            try:
+                flag.write_text("앱 창이 표시되지 않아 브라우저로 엽니다. 이 파일을 지우면 다시 앱 창을 시도합니다.",
+                                encoding="utf-8")
+            except OSError:
+                pass
+            try:
+                win.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=watch, daemon=True).start()
+        webview.start(private_mode=False, storage_path=str(home / "webview"))
+        return "fallback" if state["fallback"] else "closed"
+    except Exception as e:  # noqa: BLE001 — WebView2·.NET이 없거나 막혀 있으면 브라우저로
+        startup_log(home, f"앱 창 실패 → 브라우저: {type(e).__name__}: {e}")
+        core.window_note = "no_webview2"
+        return "fallback"
+
+
 def smoke_test() -> int:
     import json
     import tempfile
@@ -181,15 +290,8 @@ def main() -> int:
                 time.sleep(3600)
         except KeyboardInterrupt:
             return 0
-    if not a.browser:
-        try:
-            import webview  # pywebview (Windows: Edge WebView2)
-            webview.create_window(f"ADDi+  v{VERSION}", url, width=1320, height=860, min_size=(900, 600),
-                                  text_select=True)
-            webview.start(private_mode=False, storage_path=str(core.home / "webview"))
-            return 0
-        except Exception as e:  # noqa: BLE001 — WebView2 런타임이 없으면 브라우저로
-            print("webview 실패, 브라우저로 엽니다:", e)
+    if not a.browser and open_window(core, url, VERSION) == "closed":
+        return 0
     webbrowser.open(url)
     print(f"ADDi+ {VERSION} — {url}")
     # 브라우저 모드: 화면이 2분 넘게 신호를 보내지 않으면(탭을 닫으면) 스스로 종료

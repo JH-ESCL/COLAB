@@ -75,6 +75,16 @@ jobs:
           if ($so -notmatch "hello from addi_hello") { throw "installed wheel not importable" }
           if ($so -notmatch "child 42") { throw "sys.executable re-run did not act as python" }
 
+      - name: Try the app window (WebView2) and show startup log
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:ADDI_HOME = "$env:RUNNER_TEMP\addiwin"
+          $p = Start-Process -FilePath dist\ADDiPlus.exe -PassThru
+          Start-Sleep -Seconds 45
+          Get-Content "$env:ADDI_HOME\logs\startup.log"
+          Get-Process ADDiPlus -ErrorAction SilentlyContinue | Stop-Process -Force
+
       - uses: actions/upload-artifact@v4
         with:
           name: ADDiPlus-windows

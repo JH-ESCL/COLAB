@@ -912,7 +912,9 @@ window.addEventListener("message", async e => {
 
 /* ================================================================ 시작 */
 async function boot() {
+  api("ping").catch(() => {});      // 화면이 떴다는 신호 (실행 감시가 기다림)
   try { await loadState(); } catch (e) { toast("ADDi+ 서버에 연결할 수 없습니다: " + e.message, 6000); return; }
+  renderWindowNote();
   await loadConvs();
   newChat();
   setTimeout(checkShareUpdates, 2500);
@@ -1326,3 +1328,18 @@ function savePyCfg() {
 for (const id of ["#py-links", "#py-index"]) $(id).addEventListener("change", savePyCfg);
 $("#py-open").onclick = () => api("pylibs/open", { body: {} }).catch(e => toast(e.message));
 $("#py-refresh").onclick = () => loadPy();
+
+// 앱 창(WebView2)이 안 떠서 브라우저로 열렸을 때 안내 + 정보 탭에서 다시 시도
+function renderWindowNote() {
+  const why = { no_webview2: "이 PC에서 앱 창(Microsoft Edge WebView2)을 쓸 수 없어 브라우저로 열었습니다.",
+    white_window: "앱 창이 흰 화면으로 멈춰 브라우저로 열었습니다. 다음부터 바로 브라우저로 엽니다.",
+    browser_saved: "이 PC에서는 브라우저로 엽니다." }[S.window_note];
+  const box = $("#win-note");
+  if (box) box.hidden = !why;
+  if (!why) return;
+  if (S.window_note !== "browser_saved") toast(why + " 브라우저 탭을 닫으면 ADDi+도 종료됩니다.", 8000);
+  if (box) $("#win-note-txt").textContent = why;
+}
+$("#win-retry").onclick = async () => {
+  try { await api("window_retry", { body: {} }); S.window_note = ""; renderWindowNote(); toast("다음에 ADDi+를 실행하면 앱 창을 다시 시도합니다."); } catch (e) { toast(e.message); }
+};
