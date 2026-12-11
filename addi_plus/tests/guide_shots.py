@@ -30,7 +30,15 @@ def nicer(model, messages):
     text = last if isinstance(last, str) else " ".join(p.get("text", "") for p in last if p.get("type") == "text")
     if "다음에 입력할 가능성" in str(messages[0].get("content")):
         return "", "사용자: “팀장님께 보낼 예시 보고서도 써 줘”" if "보고서" in str(messages) else "사용자: “예시도 하나 보여줘”"
-    if "보고서" in text and "앱 제작" not in str(messages[0].get("content")):
+    if "제작 도우미" in str(messages[0].get("content")):
+        html = CHART if "매출" in text else CALC
+        return "화면 구성과 동작을 설계함", "```html\n" + html + "\n```"
+    if "공식" in text:
+        return ("", "원의 넓이는 반지름을 $r$이라 할 때 $A = \\pi r^2$ 입니다.\n\n"
+                "**이차방정식의 근의 공식**은 다음과 같습니다.\n\n"
+                "$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n"
+                "여기서 **$b^2 - 4ac$**를 판별식이라 하며, 0보다 크면 서로 다른 두 실근을 가집니다.")
+    if "보고서" in text and "제작 도우미" not in str(messages[0].get("content")):
         return ("주간 보고서의 목적과 독자를 먼저 생각함",
                 "주간 보고서는 **읽는 사람이 1분 안에 핵심을 파악**하도록 쓰는 것이 좋습니다.\n\n"
                 "1. **요약 먼저**: 이번 주 성과·이슈를 세 줄로\n"
@@ -41,6 +49,34 @@ def nicer(model, messages):
 
 
 mock_server.answer_for = nicer
+CALC = r'''<!doctype html><html><head><title>계산기</title><meta name="addi-icon" content="🧮">
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--addi-bg);color:var(--addi-text);font-family:system-ui,sans-serif}
+.c{width:min(320px,92vw);background:var(--addi-surface);border:1px solid var(--addi-border);border-radius:18px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+#d{font-size:34px;text-align:right;padding:14px 8px;min-height:44px;font-variant-numeric:tabular-nums}
+#h{font-size:13px;color:var(--addi-muted);text-align:right;min-height:18px;padding:0 8px}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+button{font-size:19px;padding:14px 0;border-radius:12px;border:0;background:var(--addi-subtle);color:var(--addi-text);cursor:pointer}
+button.o{background:var(--addi-accent-soft);color:var(--addi-accent);font-weight:600}
+button.eq{background:var(--addi-accent);color:#fff}
+</style></head><body><div class="c"><div id="h">128 × 3 =</div><div id="d">384</div><div class="g">
+<button>C</button><button>±</button><button>%</button><button class="o">÷</button>
+<button>7</button><button>8</button><button>9</button><button class="o">×</button>
+<button>4</button><button>5</button><button>6</button><button class="o">−</button>
+<button>1</button><button>2</button><button>3</button><button class="o">+</button>
+<button style="grid-column:span 2">0</button><button>.</button><button class="eq">=</button>
+</div></div></body></html>'''
+CHART = r'''<!doctype html><html><head><title>분기별 매출</title><meta name="addi-icon" content="📊">
+<style>body{margin:0;padding:24px;background:var(--addi-bg);color:var(--addi-text);font-family:system-ui,sans-serif}
+h2{margin:0 0 4px;font-size:20px}p{margin:0 0 18px;color:var(--addi-muted);font-size:13px}
+.card{background:var(--addi-surface);border:1px solid var(--addi-border);border-radius:14px;padding:18px}
+svg{width:100%;height:auto}text{fill:var(--addi-muted);font-size:12px}.v{fill:var(--addi-text);font-weight:600}
+</style></head><body><h2>2026년 분기별 매출</h2><p>단위: 억 원 · 전년 대비 증가</p><div class="card">
+<svg viewBox="0 0 460 260"><g stroke="var(--addi-border)"><line x1="40" y1="220" x2="450" y2="220"/><line x1="40" y1="160" x2="450" y2="160" stroke-dasharray="3 4"/><line x1="40" y1="100" x2="450" y2="100" stroke-dasharray="3 4"/><line x1="40" y1="40" x2="450" y2="40" stroke-dasharray="3 4"/></g>
+<text x="30" y="224" text-anchor="end">0</text><text x="30" y="164" text-anchor="end">20</text><text x="30" y="104" text-anchor="end">40</text><text x="30" y="44" text-anchor="end">60</text>
+<g fill="var(--addi-accent)"><rect x="70" y="148" width="56" height="72" rx="6"/><rect x="170" y="118" width="56" height="102" rx="6"/><rect x="270" y="91" width="56" height="129" rx="6"/><rect x="370" y="55" width="56" height="165" rx="6"/></g>
+<text class="v" x="98" y="140" text-anchor="middle">24</text><text class="v" x="198" y="110" text-anchor="middle">34</text><text class="v" x="298" y="83" text-anchor="middle">43</text><text class="v" x="398" y="47" text-anchor="middle">55</text>
+<text x="98" y="242" text-anchor="middle">1분기</text><text x="198" y="242" text-anchor="middle">2분기</text><text x="298" y="242" text-anchor="middle">3분기</text><text x="398" y="242" text-anchor="middle">4분기</text></svg></div></body></html>'''
 
 
 def robot_png():
@@ -135,6 +171,7 @@ def main():
     core.connect()
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     host = murl.split("//")[1].rstrip("/")
+    SUBS.append((str(core.home / "pylibs"), "C:\\Users\\홍길동\\AppData\\Local\\ADDi+\\pylibs"))
     SUBS.extend([(murl.rstrip("/"), "http://llm.add.ai"), (host, "llm.add.ai"), ("/usr/local/bin/python", "C:\\Program Files\\Python313\\python.exe"),
                  ("Python 3.13.18", "Python 3.13")])
     tmp = Path(tempfile.mkdtemp())
@@ -263,15 +300,68 @@ input{padding:6px;border:1px solid var(--addi-border);border-radius:6px}</style>
         time.sleep(0.3)
         shot(pg, "g14_code_terminal", [".seg2", "#p-run", "#t-out"])
 
-        # ── HTML 앱: 대화로 만들기
+        # ── 아티팩트: 대화로 만들기 → 오른쪽 패널 → 탭에 추가
         pg.click(".tab[data-id=chat]")
         pg.click("#btn-new")
         pg.fill("#input", "간단한 계산기 앱 만들어줘")
         pg.keyboard.press("Enter")
-        pg.wait_for_selector(".msg.ai .app-made", timeout=15000)
+        pg.wait_for_selector(".msg.ai .art-card", timeout=15000)
+        pg.frame_locator("#a-view iframe").locator("#d").wait_for(timeout=5000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.5)
+        shot(pg, "g15_chat_artifact", [".msg.ai .art-card", "#a-view", "#a-seg", "#a-add"])
+        pg.click("#a-seg button[data-a=code]")
+        time.sleep(0.3)
+        shot(pg, "g15b_artifact_code", ["#a-seg", "#a-copy", "#a-save", "#a-reload"], clip="#a-panel", pad=0)
+        pg.click("#a-seg button[data-a=view]")
+        pg.click("#a-add")
         pg.wait_for_selector(".tab .nm:text('계산기')")
+        time.sleep(0.5)
+        shot(pg, "g15c_artifact_added", [".tab:has(.nm:text('계산기'))", "#a-add"], toast=True)
+        pg.click("#btn-new")
+        pg.fill("#input", "분기별 매출 24, 34, 43, 55억을 막대 차트로 그려줘")
+        pg.keyboard.press("Enter")
+        pg.frame_locator("#a-view iframe").locator("svg").wait_for(timeout=15000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.5)
+        shot(pg, "g15d_chart_artifact", [".msg.ai .art-card", "#a-view"])
+        pg.click("#a-close")
+        # ── 수식 답변 · 화면 넓게 보기
+        pg.click("#btn-new")
+        pg.fill("#input", "근의 공식 알려줘")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .md .katex", timeout=10000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.3)
+        shot(pg, "g32_math", [".msg.ai .md .katex-display"], clip=".msg.ai", pad=10)
+        pg.click(".view.on .side-toggle")
+        pg.click(".view.on .wide-toggle")
         time.sleep(0.4)
-        shot(pg, "g15_chat_made_app", [".msg.ai .app-made", ".tab:has(.nm:text('계산기'))"])
+        shot(pg, "g33_layout", [".view.on .side-toggle", ".view.on .wide-toggle"])
+        pg.click(".view.on .side-toggle")
+        pg.click(".view.on .wide-toggle")
+        # ── Python 라이브러리
+        from test_pylibs import make_wheel
+        whl_dir = Path(tempfile.mkdtemp(prefix="addi_whl_"))
+        make_wheel(whl_dir)
+        core.py_env = dict(core.py_env, bundled=True)
+        pg.click("#btn-settings")
+        pg.click(".th[data-sec=py]")
+        pg.wait_for_selector("#py-status.ok")
+        pg.click(".py-adv summary")
+        pg.fill("#py-links", str(whl_dir))
+        pg.fill("#py-pkgs", "addi_hello")
+        pg.click("#py-install")
+        pg.wait_for_selector("#py-list .share-row:has-text('addi_hello')", timeout=120000)
+        pg.fill("#py-links", "")
+        pg.click(".py-adv summary")
+        pg.evaluate("document.querySelector('#py-log').hidden = true")
+        pg.fill("#py-pkgs", "pandas openpyxl")
+        time.sleep(0.3)
+        shot(pg, "g34_pylibs", ["#py-status", "#py-pkgs", "#py-install", "#py-list .share-row", "#py-open"], clip="#settings .dialog")
+        pg.fill("#py-pkgs", "")
+        pg.keyboard.press("Escape")
+        pg.click(".tab[data-id=chat]")
         # 메일 앱
         pg.click(".tab[data-id=mail]")
         fr = pg.frame_locator(".view.on iframe")
