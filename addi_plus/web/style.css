@@ -431,3 +431,6 @@ body.incog #composer { border-color: color-mix(in srgb, #6b6b75 50%, var(--borde
 .chat-head .chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view[data-view=chat]:has(#a-panel:not([hidden])) #btn-incog { font-size: 0; padding: 4px 8px; }
 .view[data-view=chat]:has(#a-panel:not([hidden])) #btn-incog::before { content: "🕶"; font-size: 15px; }
+.doc-card { cursor: default; }
+.doc-card:hover { border-color: var(--border); box-shadow: none; }
+.doc-card .btn { padding: 5px 12px; font-size: 13px; flex: none; }
