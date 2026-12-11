@@ -293,6 +293,7 @@ function aiEl(m, isLast) {
   setMD(body, m.content || "", { art: true });
   if (mt.app) el.append(appRow(mt.app));
   if (mt.artifact) el.append(artCard(mt.artifact, m.id));
+  if (mt.doc) el.append(docCard(mt.doc));
   for (const f of m.files || []) if (f.kind === "image") el.append(genImg(f));
   if (m.meta && m.meta.finish === "length") el.append(h("div", { class: "muted small", text: "⚠ 답변이 길이 제한으로 잘렸습니다." }));
   if (m.meta && m.meta.finish === "stopped") el.append(h("div", { class: "muted small", text: "⏹ 중간에 멈춘 답변입니다." }));
@@ -300,6 +301,18 @@ function aiEl(m, isLast) {
   if (isLast) tools.append(h("button", { text: "다시 생성", onclick: () => regen(m) }));
   el.append(tools);
   return el;
+}
+
+// 슬라이드(.pptx)·Word(.docx) 결과: 저장(다른 이름으로 저장 창) · 열기(PowerPoint·Word로 바로)
+function docCard(d) {
+  const kind = d.format === "pptx" ? `슬라이드 ${d.count || 0}장` : "Word 문서";
+  const kb = d.size ? ` · ${Math.max(1, Math.round(d.size / 1024))}KB` : "";
+  return h("div", { class: "art-card doc-card", "data-file": d.file || "" },
+    h("span", { class: "a-ic", text: d.icon || (d.format === "pptx" ? "📊" : "📄") }),
+    h("span", { class: "a-tx" }, h("b", { text: d.name || "문서" }), h("span", { text: (d.version > 1 ? `버전 ${d.version} · ` : "") + kind + kb })),
+    h("button", { class: "btn small", text: "열기", title: d.format === "pptx" ? "PowerPoint로 열기" : "Word로 열기",
+      onclick: async () => { try { await api("files/open", { body: { file_id: d.file } }); } catch (e) { toast("열지 못했습니다: " + e.message); } } }),
+    h("button", { class: "btn small primary", text: "저장", title: "저장할 위치 고르기", onclick: () => saveToDownloads({ file_id: d.file }) }));
 }
 
 function genImg(f) {
@@ -447,6 +460,7 @@ async function send(opts = {}) {
           status.hidden = true;
           if (ev.tabs) { S.tabs = ev.tabs; const v = $(`.view[data-app="${CSS.escape(ev.artifact.app_id)}"]`); if (v) v.remove(); renderTabs(); }
           openArtifact(ev.artifact, ev.msg_id); break;
+        case "doc": status.hidden = true; el.insertBefore(docCard(ev.doc), $(".tools", el)); break;
         case "app":
           S.tabs = ev.tabs; if (ev.app.updated) { const v = $(`.view[data-app="${CSS.escape(ev.app.id)}"]`); if (v) v.remove(); }
           renderTabs(); renderAppList(); toast(`${ev.app.icon} ${ev.app.name} 앱을 ${ev.app.updated ? "고쳤습니다" : "탭에 추가했습니다"}`); break;
@@ -535,6 +549,9 @@ function updateRouteHint() {
     if (!r.sure && S.roles.chat) hint.textContent = "🤖 요청을 보고 알맞은 기능을 골라 답함";
     else if (r.kind === "app" && S.roles.chat) hint.textContent = "🧩 아티팩트로 만들어 옆에서 실행";
     else if (r.kind === "app_edit" && S.roles.chat) hint.textContent = `🧩 ${r.prev ? "‘" + r.prev + "’" : "방금 만든 아티팩트"} 고치기`;
+    else if (r.kind === "pptx" && S.roles.chat) hint.textContent = "📊 슬라이드(PowerPoint 파일)로 만들기";
+    else if (r.kind === "docx" && S.roles.chat) hint.textContent = "📄 Word 문서 파일로 만들기";
+    else if (r.kind === "doc_edit" && S.roles.chat) hint.textContent = `📄 ${r.prev ? "‘" + r.prev + "’" : "방금 만든 문서"} 고치기`;
     else if (r.kind === "image" && S.roles.image) hint.textContent = `🎨 그림 그리기 → ${S.roles.image}`;
     else hint.textContent = plain();
   }, 180);
@@ -1369,6 +1386,8 @@ for (const b of $$(".th")) if (b.dataset.sec === "apps") b.addEventListener("cli
 const BUILTIN_CMDS = [
   { name: "앱", description: "HTML 앱을 아티팩트로 만들어 바로 실행", prompt: "{{input}} 앱 만들어줘" },
   { name: "그림", description: "그림 그리기", prompt: "{{input}} 그림 그려줘" },
+  { name: "슬라이드", description: "발표 자료를 PowerPoint 파일로", prompt: "{{input}} 슬라이드로 만들어줘" },
+  { name: "워드", description: "Word 문서 파일로 정리", prompt: "{{input}} 워드 문서로 만들어줘" },
   { name: "요약", description: "핵심만 세 줄로 요약", prompt: "다음 내용을 핵심만 세 줄로 요약해 줘:\n{{input}}" },
   { name: "번역", description: "한↔영 번역", prompt: "다음 글을 자연스럽게 번역해 줘 (한국어면 영어로, 그 외는 한국어로):\n{{input}}" },
 ];

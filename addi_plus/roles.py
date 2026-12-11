@@ -70,8 +70,45 @@ _EDIT_RE = re.compile(r"(수정|고쳐|고치|바꿔|바꾸|추가해|추가\s?�
                       r"색을|색깔|색상|글씨|폰트|버튼|정렬|배치|레이아웃|다시\s?만들|다시\s?해|이번엔|대신|말고|더\s?\S+하게|"
                       r"안\s?돼|안\s?됨|작동|동작|에러|오류|버그|안\s?나와|안\s?보여)", re.I)
 # 의도가 있을 법한 말(이게 있는데 위 규칙으로 확실하지 않으면 모델에게 물어 본다)
-_CUE = re.compile(r"(만들|만드|그려|그리|그림|이미지|시각|차트|그래프|도표|표로\s?보여|화면|인터랙티브|디자인|생성|일러스트|"
+_CUE = re.compile(r"(슬라이드|발표|ppt|워드|문서로|파일로|만들|만드|그려|그리|그림|이미지|시각|차트|그래프|도표|표로\s?보여|화면|인터랙티브|디자인|생성|일러스트|"
                   r"로고|앱|프로그램|도구|툴|계산|페이지|웹|html|svg|\bdraw\b|\bmake\b|\bcreate\b|\bbuild\b|\bplot\b|\bvisual)", re.I)
+
+
+# 문서 파일 만들기: 슬라이드(.pptx) · Word(.docx)
+_PPT_NOUN = (r"(슬라이드|프레젠테이션|프리젠테이션|발표\s?자료|발표\s?용|발표\s?문서|장표|피피티|파워\s?포인트|ppt|pptx|"
+             r"\bslides?\b|\bdeck\b|\bpresentation\b|\bpowerpoint\b)")
+_DOCX_NOUN = r"(워드|word|docx|문서|한글\s?파일|\bdocument\b)"
+_DOC_VERB = r"(만들|만드|작성|정리|뽑아|생성|변환|바꿔|바꾸|옮겨|내보내|저장|짜\s?줘|짜\s?주|\bmake\b|\bcreate\b|\bwrite\b|\bturn\b|\bconvert\b|\bexport\b)"
+_PPT_RE = re.compile(_PPT_NOUN + r"[^\n]{0,16}?" + _DOC_VERB, re.I)
+_DOCX_RE = re.compile(_DOCX_NOUN + r"\s?(?:파일|형식|형태|문서)?\s?(?:로|으로|에)\s?[^\n]{0,10}?" + _DOC_VERB + r"|"
+                      r"(워드|word|docx)[^\n]{0,16}?" + _DOC_VERB + r"|"
+                      r"(문서|보고서|기획서|회의록|제안서|계획서|매뉴얼|보도\s?자료)\s?(파일)\s?(?:로|으로)?\s?[^\n]{0,8}?" + _DOC_VERB + r"|"
+                      r"(?:문서|document)\s?(?:를|을)?\s?(?:하나\s?)?(만들어|작성해|뽑아|생성해)", re.I)
+_GIVE = r"\s?(?:로|으로)\s?(?:줘|주세요|줄래|주라|부탁|받고\s?싶|받을\s?수|원해)"
+_PPT_RE2 = re.compile(_PPT_NOUN + _GIVE + r"|\b(make|create|build|write|prepare|turn|convert|export)\b[^\n]{0,40}?"
+                      r"\b(slides?|deck|presentation|powerpoint|ppt|pptx)\b", re.I)
+_DOCX_RE2 = re.compile(r"(워드|word|docx|문서|문서\s?파일)" + _GIVE + r"|\b(make|create|write|prepare|turn|convert|export)\b[^\n]{0,40}?"
+                       r"\b(word|docx|document)\b", re.I)
+_DOC_NOT = re.compile(r"(html|웹\s?(페이지|슬라이드|화면)|아티팩트|화면에서|브라우저에서|인터랙티브|"
+                      r"(앱|어플|\bapp\b)\s?(?:을|를|하나)?\s?(?:만들|짜|개발))", re.I)
+
+
+def wants_doc(text: str) -> str:
+    """'슬라이드로 만들어줘' → 'pptx', '워드 문서로 정리해줘'·'문서로 만들어줘' → 'docx', 아니면 ''."""
+    t = text or ""
+    if _DOC_NOT.search(t):
+        return ""               # 'HTML 슬라이드 만들어줘'는 아티팩트
+    ppt = _PPT_RE.search(t) or _PPT_RE2.search(t)
+    docx = _DOCX_RE.search(t) or _DOCX_RE2.search(t)
+    if not (ppt or docx):
+        return ""
+    if _HOWTO.search(t) and not re.search(r"(만들어\s?줘|만들어\s?주세요|만들어\s?줄래|만들어\s?봐|정리해\s?줘|작성해\s?줘|"
+                                         r"바꿔\s?줘|변환해\s?줘|뽑아\s?줘)", t):
+        return ""               # 'PPT 만드는 법 알려줘'
+    word = re.search(r"(워드|word|docx)", t, re.I)
+    if ppt and word:            # 둘 다 있으면 먼저 나온 쪽 ('슬라이드 내용을 워드로' → pptx가 아니라 docx가 되도록 동사에 가까운 쪽)
+        return "docx" if word.start() > ppt.start() else "pptx"
+    return "pptx" if ppt else "docx"
 
 
 def wants_image(text: str) -> bool:
@@ -101,13 +138,17 @@ def wants_app_edit(text: str) -> bool:
 
 
 def intent(text: str, has_prev_art: bool = False, has_img: bool = False) -> tuple[str, bool]:
-    """(의도, 확실한가). 의도: 'image' 그림 생성 · 'app' 새 아티팩트 · 'app_edit' 방금 아티팩트 고치기 · 'chat' 일반 대화.
+    """(의도, 확실한가). 의도: 'image' 그림 생성 · 'app' 새 아티팩트 · 'app_edit' 방금 결과물(아티팩트·문서) 고치기 ·
+    'pptx'/'docx' 슬라이드·Word 파일 만들기 · 'chat' 일반 대화.
     확실하지 않으면(False) 서버가 대화 모델에게 한 번 더 물어 본다."""
     t = (text or "").strip()
     if not t:
         return "chat", True
     if has_img:                 # 첨부 이미지가 있으면 그 이미지를 보고 답한다(비전 모델)
         return "chat", True
+    doc = wants_doc(t)
+    if doc:
+        return doc, True
     img, app = wants_image(t), wants_app(t)
     if app and not img:
         return ("app_edit" if has_prev_art and wants_app_edit(t) and not _APP_RE.search(t) else "app"), True
@@ -128,16 +169,19 @@ INTENT_PROMPT = """사용자 요청을 보고 ADDi+의 어떤 기능으로 처�
 - IMAGE: 그림·사진·일러스트·로고·캐릭터 같은 '이미지'를 새로 그려 달라는 요청 (그림 생성 모델)
 - ARTIFACT: 화면에서 동작하거나 보이는 결과물을 만들어 달라는 요청 — 앱·도구·계산기·게임·웹 페이지·양식·대시보드,
   차트·그래프·도표·다이어그램·순서도·시각화, 인터랙티브 화면 (HTML로 만들어 바로 실행)
+- SLIDES: 발표 자료·슬라이드·PPT 파일로 만들어 달라는 요청 (PowerPoint 파일)
+- DOCX: 보고서·기획서·회의록 등을 Word 문서 파일로 만들어 달라는 요청, 내용을 '문서로' 만들어 달라는 요청
 - EDIT: 방금 만든 결과물(아래 '직전 결과물')을 고치거나 기능을 더해 달라는 요청{edit_note}
 - CHAT: 질문·설명·요약·번역·글쓰기 등 글로 답하면 되는 요청. 만드는 '방법'을 묻는 것, 파이썬·SQL·엑셀 수식 같은 코드를 짜 달라는 것도 CHAT
 직전 결과물: {prev}
 요청: {text}
-답은 IMAGE, ARTIFACT, EDIT, CHAT 중 한 단어만 쓰세요. /no_think"""
+답은 IMAGE, ARTIFACT, SLIDES, DOCX, EDIT, CHAT 중 한 단어만 쓰세요. /no_think"""
 
 
 def parse_intent(answer: str, has_prev_art: bool) -> str | None:
     a = (answer or "").upper()
-    for word, kind in (("ARTIFACT", "app"), ("EDIT", "app_edit"), ("IMAGE", "image"), ("CHAT", "chat")):
+    for word, kind in (("ARTIFACT", "app"), ("SLIDES", "pptx"), ("DOCX", "docx"), ("EDIT", "app_edit"),
+                       ("IMAGE", "image"), ("CHAT", "chat")):
         if word in a:
             return "app" if kind == "app_edit" and not has_prev_art else kind
     return None

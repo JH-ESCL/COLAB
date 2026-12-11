@@ -286,6 +286,10 @@ def smoke_test() -> int:
     for f in ("app.js", "style.css", "sdk.js"):
         opener.open(url + "static/" + f, timeout=10).read()
     srv.shutdown()
+    import docgen        # 슬라이드·Word 만들기: python-pptx·python-docx 기본 서식 파일이 exe 안에 있어야 함
+    for fmt in ("pptx", "docx"):
+        data, heads = docgen.build(fmt, "# 점검\n부제\n\n---\n## 하나\n- 요점\n> 발표자 메모\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+        assert data[:2] == b"PK" and heads, fmt
     print("SMOKE OK", len(st["tabs"]), "tabs")
     return 0
 

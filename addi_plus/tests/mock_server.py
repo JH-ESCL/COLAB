@@ -78,6 +78,16 @@ def answer_for(model: str, messages: list) -> tuple[str, str]:
         return "분류", ("ARTIFACT" if ("화면" in req or "한눈에" in req) else "CHAT")
     if "다음에 입력할 가능성" in str(messages[0].get("content")):
         return "", "사용자: “예시도 하나 보여줘”" if "감사" not in str(messages[-1]["content"]) else ""
+    if "발표 자료를 만드는 전문가" in str(messages[0].get("content")):
+        extra = "\n\n---\n## 예산 표\n| 항목 | 금액 |\n|---|---|\n| 장비 | 1억 |\n| 인건비 | 2천만 |" \
+            if "지금 문서의 원고" in str(messages[0]["content"]) else ""
+        return "구성", ("```markdown\n# 3분기 성과 보고\n연구소 중간 보고\n\n---\n## 추진 배경\n- 사내 LLM 도입\n  - Qwen36 운영\n"
+                      "> 노트: 짧게 설명\n\n---\n## 성과\n\n---\n## 다음 단계\n1. 확대 적용\n2. 교육" + extra + "\n```")
+    if "사내 문서를 작성하는 전문가" in str(messages[0].get("content")):
+        sys_ctx = " ".join(m["content"] for m in messages if isinstance(m.get("content"), str))
+        base = "3분기 성과 보고" if "3분기 성과 보고" in sys_ctx else "회의록"
+        return "구성", (f"# {base}\n작성 목적 한 줄\n\n## 1. 개요\n본문 **굵게** 문단.\n### 1.1 세부\n- 항목 A\n  - 하위\n"
+                      "1. 첫째\n2. 둘째\n\n| 항목 | 내용 |\n|---|---|\n| A | B |\n\n> 참고 문구\n\n```\ncode()\n```")
     if "제작 도우미" in str(messages[0].get("content")):
         req = messages[-1]["content"]
         color = "red" if "빨갛" in req else "blue"

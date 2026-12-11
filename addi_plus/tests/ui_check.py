@@ -207,6 +207,23 @@ def main():
         pg.screenshot(path=str(OUT / "15_preview_dark.png"))
         pg.click("#btn-theme")
 
+        # 대화에서 '발표 자료로 만들어줘' → 슬라이드 파일 카드(열기·저장) → '워드로도' → Word 카드
+        pg.click(".tab[data-id=chat]")
+        pg.click("#btn-new")
+        pg.fill("#input", "3분기 성과를 발표 자료로 만들어줘")
+        pg.wait_for_function("document.querySelector('#route-hint').textContent.includes('슬라이드')", timeout=5000)
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .doc-card", timeout=15000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        assert "3분기 성과 보고.pptx" in pg.locator(".msg.ai .doc-card").first.inner_text(), "슬라이드 카드"
+        pg.fill("#input", "워드 문서로도 만들어줘")
+        pg.wait_for_function("document.querySelector('#route-hint').textContent.includes('Word')", timeout=5000)
+        pg.keyboard.press("Enter")
+        pg.wait_for_function("document.querySelectorAll('.msg.ai .doc-card').length === 2", timeout=15000)
+        pg.wait_for_selector("#btn-send:not([hidden])")
+        time.sleep(0.3)
+        pg.screenshot(path=str(OUT / "16b_chat_doc.png"))
+
         # 대화에서 앱 만들기 → 아티팩트 패널 → 탭에 추가 → 열기
         pg.click(".tab[data-id=chat]")
         pg.click("#btn-new")

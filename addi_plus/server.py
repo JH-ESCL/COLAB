@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import agent
 import appshare as AS
+import docgen
 import llm
 import loaders
 import mcp
@@ -271,20 +272,30 @@ def chat_events(core: Core, body: dict):
     # 요청 의도: 그림 · 아티팩트(새로/고치기) · 일반 대화. 비슷한 말도 알아듣고, 애매하면 대화 모델에게 짧게 물어 본다.
     t = last["content"]
     prev_art = last_artifact(core, st, conv)
+    prev_doc = last_doc(st, conv)       # 아티팩트보다 나중에 만든 슬라이드·Word 문서
     kind = "chat"
     if chosen == "app":
         kind = "app_edit" if prev_art and (R.wants_app_edit(t) or not R.wants_app(t)) else "app"
     elif chosen == "image":
         kind = "image"
     elif chosen == "auto" and not has_img:
-        kind, sure = R.intent(t, bool(prev_art))
+        kind, sure = R.intent(t, bool(prev_art or prev_doc))
         if not sure and roles.get("chat"):
             yield {"t": "status", "v": "요청을 살펴보는 중…"}
-            kind = classify_intent(core, t, prev_art) or kind
+            kind = classify_intent(core, t, prev_doc or prev_art) or kind
         if kind == "image" and not roles.get("image"):
             kind = "chat"
     if has_img and kind in ("app", "app_edit") and chosen != "app":
         kind = "chat"
+
+    # 슬라이드(.pptx)·Word(.docx) 파일로 만들기. 방금 만든 문서를 고쳐 달라고 하면 그 문서를 고친다.
+    if kind == "app_edit" and prev_doc and chosen != "app":
+        yield from doc_events(core, st, cid, conv, prev_doc["format"], prev_doc, edit=True)
+        return
+    if kind in ("pptx", "docx"):
+        yield from doc_events(core, st, cid, conv, kind, prev_doc,
+                              edit=bool(prev_doc and prev_doc["format"] == kind and R.wants_app_edit(t) and not R.wants_doc(t)))
+        return
 
     # 앱·페이지·차트 만들기 요청 → HTML 아티팩트를 만들어 오른쪽 패널에 보여 줌
     if kind in ("app", "app_edit"):
@@ -629,6 +640,107 @@ def artifact_events(core: Core, st: Store, cid: str, last: dict, prev: dict | No
     mid = st.add_message(cid, "assistant", text, "".join(think).strip(), model=model,
                          meta={"artifact": info, "size": len(html)})
     yield {"t": "artifact", "artifact": info, "msg_id": mid, **({"tabs": tabs} if tabs else {})}
+    yield {"t": "text", "v": text}
+    yield {"t": "done", "msg_id": mid, "model": model}
+
+
+def last_doc(st: Store, conv: dict) -> dict | None:
+    """이 대화에서 가장 최근 결과물이 슬라이드·Word 문서면 그 정보(원고 src 포함). 아티팩트가 더 최근이면 None."""
+    for m in reversed(conv["messages"]):
+        mt = (m.get("meta") or {}) if m["role"] == "assistant" else {}
+        if mt.get("artifact") or mt.get("app"):
+            return None
+        if mt.get("doc"):
+            d = dict(mt["doc"])
+            f = st.file(d.get("file") or "")
+            if not f or not f.get("text"):
+                return None
+            d["src"] = f["text"]
+            return d
+    return None
+
+
+def doc_events(core: Core, st: Store, cid: str, conv: dict, fmt: str, prev: dict | None, edit: bool = False):
+    """'문서로 만들어줘' → 회사 모델이 원고(마크다운)를 쓰고 ADDi+가 .pptx / .docx 파일로 만든다.
+    대화 내용·첨부 파일을 그대로 참고하고, edit면 직전 문서의 원고를 고친다."""
+    roles = core.cfg.data["roles"]
+    model = roles.get("chat")
+    if not model:
+        yield {"t": "error", "v": "사용할 대화 모델이 없습니다. 설정에서 서버에 연결하세요."}
+        return
+    url, key = core.cfg.data["base_url"], core.cfg.api_key
+    messages = build_messages(core, conv, model)
+    system = (docgen.PPTX_PROMPT if fmt == "pptx" else docgen.DOCX_PROMPT) + f"\n오늘 날짜: {time.strftime('%Y-%m-%d')}"
+    if prev and edit:
+        system += docgen.EDIT_NOTE.format(src=prev["src"][:40000])
+    elif prev:
+        system += ("\n\n참고: 이 대화에서 앞서 만든 " + docgen.LABEL.get(prev.get("format"), "문서") +
+                   "의 원고입니다. 요청이 이 내용을 바탕으로 한 것이면 활용하세요.\n```markdown\n" + prev["src"][:40000] + "\n```")
+    messages[0] = {"role": "system", "content": system}
+    label = docgen.LABEL[fmt]
+    yield {"t": "model", "v": model}
+    yield {"t": "status", "v": f"{label}{'를 고치는' if edit else ' 원고를 쓰는'} 중…"}
+    parts, think, last_ping, finish = [], [], time.time(), "stop"
+    try:
+        for ev in llm.stream(url, key, model, messages, temperature=0.3, max_tokens=12000,
+                             should_stop=lambda: core.stops.get(cid, False), **core.stream_args(model)):
+            if ev["t"] == "text":
+                parts.append(ev["v"])
+            elif ev["t"] == "think":
+                think.append(ev["v"])
+            elif ev["t"] == "retro":
+                think, parts = think + parts, []
+            elif ev["t"] == "done":
+                finish = ev["finish"]
+            if time.time() - last_ping > 0.7:
+                last_ping = time.time()
+                n = len("".join(parts))
+                yield {"t": "status", "v": (f"원고를 쓰는 중… {n:,}자" if n else "구성을 생각하는 중…")}
+    except llm.ContextTooLong as e:
+        yield {"t": "error", "v": f"대화나 첨부 파일이 너무 깁니다. 새 대화에서 다시 요청해 주세요.\n{e}"}
+        return
+    except llm.LLMError as e:
+        yield {"t": "error", "v": str(e)}
+        return
+    if core.stops.get(cid):
+        yield {"t": "error", "v": "멈췄습니다."}
+        return
+    src = docgen.clean_source("".join(parts))
+    if len(src) < 20:
+        msg = "문서 원고를 만들지 못했습니다. 어떤 내용으로 만들지 조금 더 구체적으로 말씀해 주세요."
+        mid = st.add_message(cid, "assistant", msg, "".join(think).strip(), model=model)
+        yield {"t": "text", "v": msg}
+        yield {"t": "done", "msg_id": mid, "model": model}
+        return
+    if finish == "length":
+        yield {"t": "notice", "v": "원고가 길어 끝부분이 잘렸을 수 있습니다. 필요하면 ‘더 짧게 다시 만들어줘’라고 해 보세요."}
+    yield {"t": "status", "v": f"{label} 파일로 만드는 중…"}
+    try:
+        data, heads = docgen.build(fmt, src)
+    except Exception as e:  # noqa: BLE001 — 원고가 이상해도 대화는 이어지게
+        traceback.print_exc()
+        yield {"t": "error", "v": f"{label} 파일을 만들지 못했습니다: {e}"}
+        return
+    title = docgen.title_of(src) or (prev or {}).get("title") or _title(conv["messages"][-1]["content"])
+    name = docgen.safe_name(title, fmt)
+    f = st.save_file(name, data, docgen.PPTX_MIME if fmt == "pptx" else docgen.DOCX_MIME, "doc", text=src,
+                     note=f"{label} · {len(heads)}{'장' if fmt == 'pptx' else '개 제목'}")
+    icon = "📊" if fmt == "pptx" else "📄"
+    version = int((prev or {}).get("version") or 1) + 1 if edit else 1
+    info = {"file": f["id"], "name": name, "title": title, "format": fmt, "icon": icon, "size": len(data),
+            "count": len(heads), "version": version}
+    outline = "\n".join((f"{i}. {h}" if fmt == "pptx" else f"- {h}") for i, h in enumerate(heads[:30], 1)) \
+        + ("\n…" if len(heads) > 30 else "")
+    if fmt == "pptx":
+        head = (f"{icon} **{name}** 슬라이드 {len(heads)}장을 " + ("고쳤습니다" if edit else "만들었습니다") +
+                (f" (버전 {version})." if edit else "."))
+        tip = "고칠 점은 이어서 말씀해 주세요 (예: “3번 슬라이드에 표를 넣어줘”, “Word 문서로도 만들어줘”)."
+    else:
+        head = f"{icon} **{name}** Word 문서를 " + ("고쳤습니다" if edit else "만들었습니다") + (f" (버전 {version})." if edit else ".")
+        tip = "고칠 점은 이어서 말씀해 주세요 (예: “결론을 더 자세히 써줘”, “슬라이드로도 만들어줘”)."
+    text = f"{head} 아래 **저장**으로 원하는 곳에 저장하거나 **열기**로 바로 열어 보세요.\n\n{outline}\n\n{tip}"
+    mid = st.add_message(cid, "assistant", text, "".join(think).strip(), model=model, meta={"doc": info})
+    yield {"t": "doc", "doc": info, "msg_id": mid}
     yield {"t": "text", "v": text}
     yield {"t": "done", "msg_id": mid, "model": model}
 
@@ -1119,8 +1231,11 @@ class Handler(BaseHTTPRequestHandler):
             st = core.store_for(b.get("incognito"))
             conv = st.conv(str(b.get("conv_id") or "")) if b.get("conv_id") else None
             prev = last_artifact(core, st, conv) if conv else None
-            kind, sure = R.intent(str(b.get("text") or ""), bool(prev), bool(b.get("has_img")))
-            return self.json({"kind": kind, "sure": sure, "prev": (prev or {}).get("name")})
+            doc = last_doc(st, conv) if conv else None
+            kind, sure = R.intent(str(b.get("text") or ""), bool(prev or doc), bool(b.get("has_img")))
+            if kind == "app_edit" and doc:
+                kind = "doc_edit"
+            return self.json({"kind": kind, "sure": sure, "prev": (doc or prev or {}).get("name")})
         if seg == ["artifact", "app"] and method == "POST":
             b = self.body()
             st = core.store_for(b.get("incognito"))
@@ -1143,6 +1258,19 @@ class Handler(BaseHTTPRequestHandler):
             disp = "attachment" if q.get("download") else "inline"
             return self._send(200, data, f["mime"],
                               {"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f['name'])}"})
+        if seg == ["files", "open"] and method == "POST":   # 만든 문서를 PowerPoint·Word로 바로 열기(임시 폴더에 복사)
+            f = core.mem.file(str(self.body().get("file_id") or ""))
+            if not f:
+                return self.err("없는 파일", 404)
+            d = Path(tempfile.gettempdir()) / "ADDi+" / f["id"]
+            d.mkdir(parents=True, exist_ok=True)
+            p = d / (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", f["name"]).strip(" .") or "문서")
+            try:
+                p.write_bytes(Path(f["path"]).read_bytes())
+                open_in_explorer(p)
+            except OSError as e:
+                return self.err(f"열지 못했습니다: {e}", 500)
+            return self.json({"path": str(p)})
         if head == "save" and method == "POST":
             b = self.body()
             if b.get("file_id"):
