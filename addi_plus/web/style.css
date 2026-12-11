@@ -384,6 +384,30 @@ body.incog #composer { border-color: color-mix(in srgb, #6b6b75 50%, var(--borde
 .py-log.ok { border-color: var(--ok); }
 .py-log.bad { border-color: var(--danger); }
 
+/* 아티팩트 패널 (대화 탭) */
+.art-panel .p-head { gap: 4px; }
+.art-panel .a-ico { font-size: 20px; flex: none; }
+.art-panel .a-title { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.art-panel .a-title b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.art-panel .a-title span { font-size: 11.5px; }
+.art-panel #a-add { white-space: nowrap; flex: none; }
+.art-panel #a-add.done { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.art-panel .seg2 { flex: none; }
+.view[data-view=chat]:has(#a-panel:not([hidden])) .chat-title { min-width: 0; }
+.art-card { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; padding: 12px 14px; max-width: 460px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; text-align: left;
+  width: 100%; font: inherit; color: inherit; transition: border-color .15s, box-shadow .15s; }
+.art-card:hover, .art-card.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.art-card .a-ic { width: 40px; height: 40px; flex: none; display: grid; place-items: center; font-size: 22px; border-radius: 10px; background: var(--subtle); }
+.art-card .a-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.art-card .a-tx b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.art-card .a-tx span { font-size: 12.5px; color: var(--muted); }
+.art-card .a-go { color: var(--accent); font-size: 13px; white-space: nowrap; }
+.md pre .art-run { position: absolute; top: 6px; right: 58px; border: 1px solid var(--border); background: var(--surface); color: var(--accent);
+  border-radius: 6px; padding: 1px 8px; font-size: 12px; cursor: pointer; }
+.md pre .art-run:hover { border-color: var(--accent); }
+.view.narrow .art-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; max-width: 100%; box-shadow: -4px 0 24px rgba(0,0,0,.18); }
+
 /* 화면 배치: 목록 접기/펴기 · 넓게 보기 · 좁은 창 */
 .chat-head .side-toggle, .chat-head .wide-toggle { flex: none; color: var(--muted); }
 .view.side-off .side { display: none; }
@@ -400,3 +424,10 @@ body.incog #composer { border-color: color-mix(in srgb, #6b6b75 50%, var(--borde
   #msgs, #c-msgs { padding: 14px 12px 24px; }
   .composer-wrap { padding-left: 8px !important; padding-right: 8px !important; }
 }
+
+/* 아티팩트 패널이 열려 대화 영역이 좁을 때 머리줄이 찌그러지지 않게 */
+.chat-head #btn-incog { flex: none; white-space: nowrap; }
+.chat-head #model-pick { flex: 0 1 auto; min-width: 90px; max-width: 220px; }
+.chat-head .chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view[data-view=chat]:has(#a-panel:not([hidden])) #btn-incog { font-size: 0; padding: 4px 8px; }
+.view[data-view=chat]:has(#a-panel:not([hidden])) #btn-incog::before { content: "🕶"; font-size: 15px; }

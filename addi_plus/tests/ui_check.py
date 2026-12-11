@@ -207,19 +207,43 @@ def main():
         pg.screenshot(path=str(OUT / "15_preview_dark.png"))
         pg.click("#btn-theme")
 
-        # 대화에서 앱 만들기 → 탭 추가 → 열기
+        # 대화에서 앱 만들기 → 아티팩트 패널 → 탭에 추가 → 열기
         pg.click(".tab[data-id=chat]")
         pg.click("#btn-new")
         pg.fill("#input", "간단한 계산기 만들어줘")
-        assert "앱" in pg.inner_text("#route-hint"), pg.inner_text("#route-hint")
+        assert "아티팩트" in pg.inner_text("#route-hint"), pg.inner_text("#route-hint")
         pg.keyboard.press("Enter")
-        pg.wait_for_selector(".msg.ai .app-made", timeout=15000)
+        pg.wait_for_selector(".msg.ai .art-card", timeout=15000)
+        pg.wait_for_selector("#a-panel:not([hidden])")
+        pg.frame_locator("#a-view iframe").locator("#a").filter(has_text="1+1=2").wait_for(timeout=5000)
+        assert not pg.locator(".tab .nm:text('계산기')").count(), "탭에 바로 추가되면 안 됨"
+        time.sleep(0.4)
+        pg.screenshot(path=str(OUT / "16_chat_artifact.png"))
+        pg.click("#a-seg button[data-a=code]")
+        try:
+            pg.wait_for_selector("#a-code:not([hidden]) code.hljs", timeout=4000)
+        except Exception:
+            print("DEBUG", pg.evaluate("() => [document.querySelector('#a-code').outerHTML.slice(0,300), document.querySelector('#a-seg').outerHTML]"))
+            raise
+        pg.click("#a-seg button[data-a=view]")
+        pg.click("#a-add")
         pg.wait_for_selector(".tab .nm:text('계산기')")
-        time.sleep(0.3)
-        pg.screenshot(path=str(OUT / "16_chat_made_app.png"))
-        pg.click(".msg.ai .app-made .btn")
+        assert "탭에서 열기" in pg.inner_text("#a-add")
+        pg.click("#a-close")
+        assert pg.locator("#a-panel").is_hidden()
+        pg.click(".msg.ai .art-card")
+        pg.wait_for_selector("#a-panel:not([hidden])")
+        pg.click("#a-add")
         pg.frame_locator(".view.on iframe").locator("#a").filter(has_text="1+1=2").wait_for(timeout=5000)
         pg.click(".tab[data-id=chat]")
+        # 일반 답변의 완전한 HTML 코드 블록 → ▶ 미리보기
+        pg.evaluate("""() => { const d = document.createElement('div'); d.className = 'md'; d.id = 'art-test';
+            document.querySelector('#msgs').append(d);
+            setMD(d, '```html\\n<!doctype html><html><head><title>테스트</title></head><body><p id=t>hello art</p></body></html>\\n```', { art: true }); }""")
+        pg.click("#art-test .art-run")
+        pg.frame_locator("#a-view iframe").locator("#t").filter(has_text="hello art").wait_for(timeout=5000)
+        pg.evaluate("document.querySelector('#art-test').remove()")
+        pg.click("#a-close")
 
         # / 명령 메뉴
         pg.fill("#input", "/")

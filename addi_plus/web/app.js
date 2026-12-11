@@ -186,7 +186,7 @@ function renderModelPick() {
     sel.append(h("option", { value: m, text: m + (role && ["chat", "vision"].includes(role[0]) ? ` · ${S.role_labels[role[0]]}` : "") }));
   }
   if (S.roles.image) sel.append(h("option", { value: "image", text: `그림 그리기 · ${S.roles.image}` }));
-  if (S.roles.chat) sel.append(h("option", { value: "app", text: "🧩 앱 만들기 (탭에 추가)" }));
+  if (S.roles.chat) sel.append(h("option", { value: "app", text: "🧩 아티팩트 만들기" }));
   sel.value = [...sel.options].some(o => o.value === prev) ? prev : "auto";
   updateRouteHint();
 }
@@ -239,7 +239,7 @@ const pending = []; // 첨부 [{id?, name, kind, busy, note}]
 function newChat() {
   if (busy) return;
   leaveIncog();
-  curConv = null; curMsgs = []; suggestSeq++; setSuggestion("");
+  curConv = null; curMsgs = []; suggestSeq++; setSuggestion(""); closeArtifact();
   $("#chat-title").textContent = incog ? "🕶 시크릿 대화" : "새 대화";
   renderMsgs(); renderConvs(); $("#input").focus();
 }
@@ -249,7 +249,7 @@ async function openConv(id) {
   if (busy) { toast("답변이 끝난 뒤에 바꿀 수 있습니다."); return; }
   if (incog) setIncog(false);
   const c = await api("convs/" + id);
-  curConv = id; curMsgs = c.messages; suggestSeq++; setSuggestion("");
+  curConv = id; curMsgs = c.messages; suggestSeq++; setSuggestion(""); closeArtifact();
   $("#chat-title").textContent = c.title;
   renderMsgs(); renderConvs(); scrollBottom(true);
 }
@@ -290,8 +290,9 @@ function aiEl(m, isLast) {
   el.append(body);
   const mt = m.meta || {};
   if (mt.tools && mt.tools.length) el.insertBefore(h("div", { class: "chat-tools" }, mt.tools.map(t => toolCard(t))), body);
-  setMD(body, m.content || "");
+  setMD(body, m.content || "", { art: true });
   if (mt.app) el.append(appRow(mt.app));
+  if (mt.artifact) el.append(artCard(mt.artifact, m.id));
   for (const f of m.files || []) if (f.kind === "image") el.append(genImg(f));
   if (m.meta && m.meta.finish === "length") el.append(h("div", { class: "muted small", text: "⚠ 답변이 길이 제한으로 잘렸습니다." }));
   if (m.meta && m.meta.finish === "stopped") el.append(h("div", { class: "muted small", text: "⏹ 중간에 멈춘 답변입니다." }));
@@ -349,7 +350,7 @@ function extractMath(text) {
   }
   return { text: parts.join(""), out };
 }
-function setMD(el, text) {
+function setMD(el, text, opt = {}) {
   const math = extractMath(text || "");
   let html = DOMPurify.sanitize(marked.parse(math.text), { ADD_ATTR: ["target"] });
   if (math.out.length) html = html.replace(/MATHPH(\d+)END/g, (m, i) => math.out[+i] ?? m);
@@ -361,6 +362,9 @@ function setMD(el, text) {
     try { hljs.highlightElement(code); } catch { /* 모르는 언어 */ }
     if (lang) { pre.classList.add("has-lang"); pre.prepend(h("span", { class: "lang", text: lang })); }
     pre.append(h("button", { class: "copy", text: "복사", onclick: () => copy(code.textContent) }));
+    if (opt.art && artLike(lang, code.textContent))
+      pre.append(h("button", { class: "art-run", text: "▶ 미리보기", title: "아티팩트로 실행해 보기",
+        onclick: () => openArtifact({ name: artTitle(code.textContent) || "미리보기", icon: lang === "svg" ? "🖼" : "📄", inline: true }, null, code.textContent) }));
   }
   for (const a of $$("a", el)) { a.target = "_blank"; a.rel = "noopener"; }
 }
@@ -411,7 +415,7 @@ async function send(opts = {}) {
   let answer = "", thinking = "", raf = 0, failed = "", runId = "";
   const tbox = h("div", { class: "chat-tools" }), cards = {};
   el.insertBefore(tbox, md);
-  const paint = () => { raf = 0; setMD(md, answer); md.classList.add("cursor"); tb.textContent = thinking; scrollBottom(); };
+  const paint = () => { raf = 0; setMD(md, answer, { art: true }); md.classList.add("cursor"); tb.textContent = thinking; scrollBottom(); };
   const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
   try {
     await sse("chat", body, ev => {
@@ -439,6 +443,10 @@ async function send(opts = {}) {
           cards[ev.id] = c; status.hidden = false;
           $("span:last-child", status).textContent = ev.t === "tool_start" ? "도구 실행 중…" : "결과를 보고 답하는 중…"; scrollBottom(); break;
         }
+        case "artifact":
+          status.hidden = true;
+          if (ev.tabs) { S.tabs = ev.tabs; const v = $(`.view[data-app="${CSS.escape(ev.artifact.app_id)}"]`); if (v) v.remove(); renderTabs(); }
+          openArtifact(ev.artifact, ev.msg_id); break;
         case "app":
           S.tabs = ev.tabs; if (ev.app.updated) { const v = $(`.view[data-app="${CSS.escape(ev.app.id)}"]`); if (v) v.remove(); }
           renderTabs(); renderAppList(); toast(`${ev.app.icon} ${ev.app.name} 앱을 ${ev.app.updated ? "고쳤습니다" : "탭에 추가했습니다"}`); break;
@@ -514,8 +522,10 @@ function updateRouteHint() {
   const sel = $("#model-pick").value, hint = $("#route-hint");
   if (sel !== "auto") { hint.textContent = ""; return; }
   const hasImg = pending.some(f => f.kind === "image");
-  if (/(앱|어플|프로그램|기능|도구|툴|계산기|위젯|대시보드|게임|타이머)\S{0,3}\s*(하나\s*|좀\s*|를\s*|을\s*)*(만들어|제작|짜\s?줘|개발해|구현해)/.test(input.value) && S.roles.chat) {
-    hint.textContent = "🧩 앱을 만들어 탭에 추가"; return;
+  const v = input.value;
+  if (S.roles.chat && (/(앱|어플|프로그램|기능|도구|툴|계산기|위젯|대시보드|게임|타이머|변환기|생성기|메모장|체크리스트|차트|그래프|다이어그램|시각화|슬라이드|웹\s?사이트|홈페이지|페이지|폼|양식|퀴즈|시뮬레이션|시뮬레이터)\S{0,3}\s*(하나\s*|좀\s*|를\s*|을\s*)*(만들어|만들자|제작|짜\s?줘|개발해|생성해|구현해)/.test(v)
+      || /(차트|그래프|다이어그램|순서도|흐름도|플로\s?차트|조직도|시각화)\S{0,3}\s*(로\s*|으로\s*|를\s*|을\s*|좀\s*)*(그려|보여|시각화)/.test(v))) {
+    hint.textContent = "🧩 아티팩트로 만들어 옆에서 실행"; return;
   }
   const wantsImg = /그려\s?줘|그림\s?(을\s)?(그려|만들어)|이미지\s?(를\s)?(생성|만들어)/.test(input.value);
   if (wantsImg && S.roles.image && !hasImg) hint.textContent = `🎨 그림 그리기 → ${S.roles.image}`;
@@ -830,14 +840,14 @@ function postTheme(frame) {
 }
 /* 앱이 MCP 도구를 쓸 때: 앱 탭 위에 승인 카드·진행 표시 */
 function appToolEvent(frame, ev, runId) {
-  const view = frame.closest(".view");
+  const view = frame.closest(".art-panel") || frame.closest(".view");
   let box = $(".app-tools", view);
   if (!box) { box = h("div", { class: "app-tools" }); view.append(box); }
   if (ev.t === "approve") {
     box.querySelector(`[data-call="${CSS.escape(ev.id)}"]`)?.remove();
     const card = approveCard(ev, runId); card.dataset.call = ev.id;
     box.append(card);
-    if (activeTab !== view.dataset.app) {
+    if (view.dataset.app && activeTab !== view.dataset.app) {
       const t = S.tabs.find(x => x.id === view.dataset.app);
       toast(`‘${t ? t.name : "앱"}’ 탭에서 MCP 도구 승인을 기다리고 있습니다.`, 4500);
     }
@@ -853,7 +863,7 @@ function appToolEvent(frame, ev, runId) {
 window.addEventListener("message", async e => {
   const frame = frameOf(e.source), d = e.data;
   if (!frame || !d || d.__addi !== 1 || !d.method) return;
-  const appId = frame.closest(".view").dataset.app;
+  const appId = frame.dataset.app || frame.closest(".view").dataset.app;
   const reply = msg => e.source.postMessage({ __addi: 1, id: d.id, ...msg }, "*");
   const p = d.params || {};
   try {
@@ -909,6 +919,125 @@ window.addEventListener("message", async e => {
     }
   } catch (x) { reply({ error: x.message }); }
 });
+
+/* ================================================================ 아티팩트 (대화에서 만든 앱·페이지·차트) */
+const ART = { cur: null, sdk: null };
+function artLike(lang, src) {
+  const t = (src || "").trim().toLowerCase();
+  if (t.length < 40) return false;
+  if (lang === "svg" || ((lang === "xml" || !lang) && t.startsWith("<svg"))) return t.includes("</svg>");
+  return (lang === "html" || lang === "xml" || !lang) && /^(<!doctype html|<html)/.test(t) && t.includes("</html>");
+}
+function artTitle(src) { const m = /<title[^>]*>([^<]{1,40})<\/title>/i.exec(src || ""); return m ? m[1].trim() : ""; }
+function artCard(a, msgId) {
+  const sub = (a.updated ? `버전 ${a.version || 2} · ` : "") + (a.app_id ? "탭에 추가됨 · " : "") + "클릭해서 열기";
+  const card = h("button", { class: "art-card", "data-file": a.file || "", title: "오른쪽 패널에서 열기",
+    onclick: () => openArtifact(a, msgId) },
+    h("span", { class: "a-ic", text: a.icon || "🧩" }),
+    h("span", { class: "a-tx" }, h("b", { text: a.name || "아티팩트" }), h("span", { text: sub })),
+    h("span", { class: "a-go", text: "열기 ›" }));
+  if (ART.cur && ART.cur.info.file && ART.cur.info.file === a.file) card.classList.add("on");
+  return card;
+}
+async function artSDK() {
+  if (ART.sdk === null) { try { ART.sdk = await (await fetch("/static/sdk.js")).text(); } catch { ART.sdk = ""; } }
+  return ART.sdk;
+}
+function artDoc(src, sdk) {
+  let html = src.trim();
+  if (/^<svg/i.test(html)) html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#fff}body{display:grid;place-items:center}svg{max-width:100%;max-height:100vh;height:auto}</style></head><body>${html}</body></html>`;
+  const tag = sdk ? `<script>${sdk.replace(/<\/script/gi, "<\\/script")}</script>` : "";
+  const m = /<head[^>]*>/i.exec(html);
+  return m ? html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length) : tag + html;
+}
+async function openArtifact(info, msgId, src) {
+  const pn = $("#a-panel");
+  let html = src;
+  if (html === undefined && info.file) {
+    try { const r = await fetch(fileURL(info.file)); if (!r.ok) throw new Error(); html = await r.text(); }
+    catch { toast("아티팩트 파일을 찾지 못했습니다."); return; }
+  }
+  if (html === undefined && info.app_id) { openAppTab(info.app_id); return; }   // 예전 버전에서 바로 탭에 넣은 앱
+  ART.cur = { info: { ...info }, msgId, html, conv: curConv };
+  $("#a-ico").textContent = info.icon || "🧩";
+  $("#a-name").textContent = info.name || "아티팩트";
+  $("#a-ver").textContent = (info.inline ? "답변의 코드" : (info.version > 1 ? `버전 ${info.version}` : "새로 만듦")) + ` · ${(html.length / 1024).toFixed(1)}KB`;
+  $("code", $("#a-code")).textContent = html;
+  delete $("code", $("#a-code")).dataset.highlighted;
+  artTab("view");
+  artAddBtn();
+  pn.hidden = false;
+  await artRun();
+  for (const c of $$(".art-card")) c.classList.toggle("on", !!info.file && c.dataset.file === info.file);
+}
+async function artRun() {
+  const cur = ART.cur; if (!cur) return;
+  const sdk = await artSDK();
+  const frame = h("iframe", { class: "app-frame art-frame", title: cur.info.name || "아티팩트",
+    sandbox: "allow-scripts allow-forms allow-modals allow-popups allow-downloads", allow: "clipboard-write",
+    "data-app": cur.info.app_id || "art-" + (cur.conv || "tmp") });
+  frame.srcdoc = artDoc(cur.html, sdk);
+  frame.addEventListener("load", () => postTheme(frame));
+  $("#a-view").replaceChildren(frame);
+}
+function artTab(which) {
+  for (const b of $$("#a-seg button")) b.classList.toggle("on", b.dataset.a === which);
+  $("#a-view").hidden = which !== "view"; $("#a-code").hidden = which !== "code";
+  if (which === "code") { const c = $("code", $("#a-code")); if (!c.dataset.highlighted) try { hljs.highlightElement(c); } catch { /* 무시 */ } }
+}
+function artAddBtn() {
+  const b = $("#a-add"), a = ART.cur.info;
+  b.classList.toggle("done", !!a.app_id);
+  b.textContent = a.app_id ? "탭에서 열기 ›" : "＋ 탭에 추가";
+}
+function closeArtifact() {
+  ART.cur = null; $("#a-panel").hidden = true; $("#a-view").replaceChildren();
+  for (const c of $$(".art-card.on")) c.classList.remove("on");
+}
+for (const b of $$("#a-seg button")) b.onclick = () => artTab(b.dataset.a);
+$("#a-close").onclick = closeArtifact;
+$("#a-reload").onclick = () => { artTab("view"); artRun(); };
+$("#a-copy").onclick = () => ART.cur && copy(ART.cur.html);
+$("#a-save").onclick = () => {
+  const c = ART.cur; if (!c) return;
+  if (c.info.file) saveToDownloads({ file_id: c.info.file });
+  else saveToDownloads({ name: (c.info.name || "artifact") + ".html", b64: btoa(unescape(encodeURIComponent(c.html))) });
+};
+$("#a-add").onclick = async () => {
+  const c = ART.cur; if (!c) return;
+  if (c.info.app_id) { openAppTab(c.info.app_id); return; }
+  try {
+    let app;
+    if (c.msgId && c.info.file) {
+      const r = await api("artifact/app", { body: { conv_id: c.conv, msg_id: c.msgId, incognito: incog } });
+      app = r.app; c.info = { ...c.info, ...r.artifact };
+      const m = curMsgs.find(x => x.id === c.msgId); if (m && m.meta) m.meta.artifact = r.artifact;
+      S.tabs = r.tabs;
+    } else {
+      const r = await api("apps", { body: { name: c.info.name || "새 앱", icon: c.info.icon || "🧩", html: artDoc(c.html, "") } });
+      app = r.app; c.info.app_id = app.id;
+      await refreshTabs();
+    }
+    const v = $(`.view[data-app="${CSS.escape(app.id)}"]`); if (v) v.remove();
+    renderTabs(); renderAppList(); artAddBtn();
+    if (c.msgId) renderMsgs();
+    toast(`${app.icon} ${app.name} — ${app.updated ? "탭의 앱을 이 버전으로 바꿨습니다" : "왼쪽 탭에 추가했습니다"}.`, 3500);
+  } catch (e) { toast("추가하지 못했습니다: " + e.message, 3500); }
+};
+(function () {
+  const pn = $("#a-panel"), w = LS.get("artW", null);
+  if (w) pn.style.setProperty("--panel-w", w + "px");
+  $("#a-resize").addEventListener("mousedown", e => {
+    e.preventDefault(); document.body.classList.add("resizing");
+    const right = pn.getBoundingClientRect().right;
+    const move = ev => { const nw = Math.max(320, Math.min(right - ev.clientX, innerWidth * 0.75)); pn.style.setProperty("--panel-w", nw + "px"); };
+    const up = () => {
+      document.body.classList.remove("resizing"); removeEventListener("mousemove", move); removeEventListener("mouseup", up);
+      LS.set("artW", parseInt(getComputedStyle(pn).width, 10));
+    };
+    addEventListener("mousemove", move); addEventListener("mouseup", up);
+  });
+})();
 
 /* ================================================================ 시작 */
 async function boot() {
@@ -1230,7 +1359,7 @@ for (const b of $$(".th")) if (b.dataset.sec === "apps") b.addEventListener("cli
 
 /* ================================================================ / 명령 */
 const BUILTIN_CMDS = [
-  { name: "앱", description: "HTML 앱을 만들어 탭에 추가", prompt: "{{input}} 앱 만들어줘" },
+  { name: "앱", description: "HTML 앱을 아티팩트로 만들어 바로 실행", prompt: "{{input}} 앱 만들어줘" },
   { name: "그림", description: "그림 그리기", prompt: "{{input}} 그림 그려줘" },
   { name: "요약", description: "핵심만 세 줄로 요약", prompt: "다음 내용을 핵심만 세 줄로 요약해 줘:\n{{input}}" },
   { name: "번역", description: "한↔영 번역", prompt: "다음 글을 자연스럽게 번역해 줘 (한국어면 영어로, 그 외는 한국어로):\n{{input}}" },

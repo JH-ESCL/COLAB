@@ -312,10 +312,10 @@ const pURL = p => C.sess.preview + p.split("/").map(encodeURIComponent).join("/"
 function pShow() { $("#c-panel").hidden = false; }
 $("#c-panel-btn").onclick = () => { const pn = $("#c-panel"); pn.hidden = !pn.hidden; if (!pn.hidden && !P.path) pTab("files"); };
 $("#p-close").onclick = () => { $("#c-panel").hidden = true; };
-for (const b of $$(".seg2 button")) b.onclick = () => pTab(b.dataset.p);
+for (const b of $$("#c-panel .seg2 button")) b.onclick = () => pTab(b.dataset.p);
 function pTab(t) {
   P.tab = t;
-  for (const b of $$(".seg2 button")) b.classList.toggle("on", b.dataset.p === t);
+  for (const b of $$("#c-panel .seg2 button")) b.classList.toggle("on", b.dataset.p === t);
   $("#p-view").hidden = t !== "view"; $("#p-files").hidden = t !== "files";
   if (t === "files") pFiles();
 }

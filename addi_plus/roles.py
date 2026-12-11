@@ -53,15 +53,16 @@ def wants_image(text: str) -> bool:
     return any(k in t for k in IMAGE_REQ)
 
 
-_APP_NOUN = r"(앱|어플|애플리케이션|웹\s?앱|웹\s?페이지|프로그램|기능|도구|툴|계산기|위젯|대시보드|게임|타이머|변환기|생성기|메모장|체크리스트|\bapp\b|\btool\b)"
+_APP_NOUN = r"(앱|어플|애플리케이션|웹\s?앱|웹\s?페이지|프로그램|기능|도구|툴|계산기|위젯|대시보드|게임|타이머|변환기|생성기|메모장|체크리스트|차트|그래프|다이어그램|시각화|슬라이드|웹\s?사이트|홈페이지|페이지|폼|양식|퀴즈|시뮬레이션|시뮬레이터|\bapp\b|\btool\b|\bpage\b)"
 _APP_RE = re.compile(_APP_NOUN + r"\S{0,3}\s*(?:하나\s*|좀\s*|를\s*|을\s*)*(만들어|만들자|만들래|만들 수|제작|짜\s?줘|개발해|생성해|구현해)", re.I)
-_APP_EN = re.compile(r"\b(make|build|create)\b.{0,30}\b(app|tool|widget|calculator|game)\b", re.I)
+_APP_EN = re.compile(r"\b(make|build|create)\b.{0,30}\b(app|tool|widget|calculator|game|page|chart|dashboard)\b", re.I)
+_VIS_RE = re.compile(r"(차트|그래프|다이어그램|순서도|흐름도|플로\s?차트|조직도|시각화)\S{0,3}\s*(?:로\s*|으로\s*|를\s*|을\s*|좀\s*)*(그려|보여|시각화)", re.I)
 _EDIT_RE = re.compile(r"(수정|고쳐|바꿔|추가해|추가 해|변경|넣어|빼\s?줘|없애|개선|키워|줄여|크게|작게|색을|색깔)", re.I)
 
 
 def wants_app(text: str) -> bool:
-    """'○○ 앱/기능 만들어줘' → HTML 앱을 만들어 탭에 추가."""
-    return bool(_APP_RE.search(text or "") or _APP_EN.search(text or ""))
+    """'○○ 앱/페이지/차트 만들어줘' → HTML 아티팩트를 만들어 오른쪽 패널에 보여 준다."""
+    return bool(_APP_RE.search(text or "") or _APP_EN.search(text or "") or _VIS_RE.search(text or ""))
 
 
 def wants_app_edit(text: str) -> bool:

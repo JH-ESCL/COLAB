@@ -42,7 +42,9 @@ MAX_FILE_CHARS = 120_000
 SYSTEM_PROMPT = (
     "당신은 ADDi+ 사내 AI 도우미입니다. 사용자의 언어(기본 한국어)로 정확하고 간결하게 답하세요. "
     "모르는 내용은 지어내지 말고 모른다고 말하세요. 코드·표·목록은 마크다운으로 정리하세요. "
-    "첨부 파일이 있으면 그 내용을 근거로 답하고, 파일에 없는 내용은 구분해서 말하세요.\n오늘 날짜: {today}"
+    "첨부 파일이 있으면 그 내용을 근거로 답하고, 파일에 없는 내용은 구분해서 말하세요. "
+    "눈으로 보는 결과물(웹 페이지·차트·SVG 그림·작은 도구)을 보여 줄 때는 외부 주소 없이 바로 열리는 완전한 HTML을 "
+    "```html 코드 블록 하나에 담으세요. 화면에서 아티팩트로 바로 미리 볼 수 있습니다.\n오늘 날짜: {today}"
 )
 IMAGE_PROMPT_REWRITE = (
     "다음 요청을 이미지 생성 모델용 영어 프롬프트 한 문단으로 바꿔 주세요. 장면, 주체, 스타일, 조명, 구도를 "
@@ -265,14 +267,13 @@ def chat_events(core: Core, body: dict):
     yield {"t": "meta", "conv_id": cid, "user_id": last["id"], "title": conv["title"]}
 
     chosen = body.get("model") or "auto"
-    # 앱·기능 만들기 요청 → HTML 앱을 만들어 탭에 추가
-    prev_app = next((m["meta"]["app"] for m in reversed(conv["messages"]) if m["role"] == "assistant"
-                     and (m.get("meta") or {}).get("app") and core.apps.html(m["meta"]["app"]["id"]) is not None), None)
+    # 앱·페이지·차트 만들기 요청 → HTML 아티팩트를 만들어 오른쪽 패널에 보여 줌
+    prev_art = last_artifact(core, st, conv)
     if not has_img and (chosen == "app" or (chosen == "auto" and (
-            R.wants_app(last["content"]) or (prev_app and R.wants_app_edit(last["content"]))))):
+            R.wants_app(last["content"]) or (prev_art and R.wants_app_edit(last["content"]))))):
         t = last["content"]
-        yield from app_events(core, st, cid, last,
-                              prev_app if prev_app and (R.wants_app_edit(t) or not R.wants_app(t)) else None)
+        yield from artifact_events(core, st, cid, last,
+                                   prev_art if prev_art and (R.wants_app_edit(t) or not R.wants_app(t)) else None)
         return
 
     # 그림 그리기 요청 → 이미지 생성 모델
@@ -448,13 +449,15 @@ def tool_loop(core: Core, run, url: str, key: str, model: str, messages: list, d
     else:
         yield {"t": "notice", "v": f"도구는 한 번에 {CHAT_MAX_STEPS}단계까지만 사용합니다."}
 
-APP_MAKER = """당신은 ADDi+ 앱 제작 도우미입니다. 사용자의 요청을 ADDi+ 탭 안에서 바로 쓸 수 있는 HTML 앱 하나로 만듭니다.
+APP_MAKER = """당신은 ADDi+ 아티팩트 제작 도우미입니다. 사용자의 요청(앱·도구·계산기·게임·페이지·차트·다이어그램·시각화 등)을
+대화 옆 미리보기 패널에서 바로 동작하는 HTML 파일 하나로 만듭니다. 사용자는 마음에 들면 이것을 탭에 앱으로 추가할 수 있습니다.
 
 규칙
 - 출력은 ```html 코드 블록 하나뿐입니다. 앞뒤 설명은 쓰지 마세요.
 - <!doctype html>로 시작하는 완전한 한 파일. CSS·JS는 모두 안에 넣고, 외부 CDN·폰트·이미지 주소는 쓰지 마세요(사내망에서 막힐 수 있음).
-- <title>에 짧은 앱 이름(한국어, 12자 이내), <meta name="addi-icon" content="이모지 하나">를 넣으세요.
-- 화면 글자는 한국어. 깔끔하고 여백 있는 디자인, 창 크기에 맞게 반응형.
+- <title>에 짧은 이름(한국어, 12자 이내), <meta name="addi-icon" content="이모지 하나">를 넣으세요.
+- 화면 글자는 한국어. 깔끔하고 여백 있는 디자인, 창 크기(좁은 패널~전체 화면)에 맞게 반응형.
+- 차트·그래프·다이어그램은 외부 라이브러리 없이 inline SVG 또는 <canvas>로 직접 그리세요. 사용자가 준 데이터가 있으면 그 값을 그대로 쓰세요.
 - 색은 CSS 변수를 쓰세요: var(--addi-bg), var(--addi-surface), var(--addi-subtle), var(--addi-border), var(--addi-text),
   var(--addi-muted), var(--addi-accent), var(--addi-accent-soft), var(--addi-danger). (밝은/어두운 테마가 자동 적용됨)
 - 이 앱은 샌드박스 iframe에서 실행됩니다: localStorage·쿠키·alert/prompt·window.open·fetch 외부 호출은 쓰지 마세요.
@@ -463,7 +466,7 @@ APP_MAKER = """당신은 ADDi+ 앱 제작 도우미입니다. 사용자의 요�
 {sdk}
 - 버그 없이 바로 동작해야 합니다. 빈 화면·자리표시 기능 없이 요청한 기능을 실제로 구현하세요.
 """
-APP_EDIT = "\n\n지금 있는 앱의 전체 코드입니다. 사용자의 요청대로 고친 뒤 고친 전체 HTML 파일을 출력하세요.\n```html\n{html}\n```"
+APP_EDIT = "\n\n지금 있는 아티팩트의 전체 코드입니다. 사용자의 요청대로 고친 뒤 고친 전체 HTML 파일을 출력하세요.\n```html\n{html}\n```"
 
 
 def extract_html(text: str) -> str:
@@ -480,8 +483,36 @@ def extract_html(text: str) -> str:
     return body if "<" in body and ("<body" in body.lower() or "<script" in body.lower() or "<div" in body.lower()) else ""
 
 
-def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
-    """대화에서 '○○ 앱 만들어줘' → 회사 모델로 HTML 앱을 만들어 탭에 추가(prev가 있으면 그 앱을 고침)."""
+def _artifact_html(core: Core, st: Store, art: dict) -> str | None:
+    f = st.file(art["file"]) if art.get("file") else None
+    if f:
+        try:
+            return Path(f["path"]).read_text(encoding="utf-8")
+        except OSError:
+            pass
+    return core.apps.html(art["app_id"]) if art.get("app_id") else None
+
+
+def last_artifact(core: Core, st: Store, conv: dict) -> dict | None:
+    """이 대화에서 가장 최근에 만든 아티팩트(예전 버전에서 바로 탭에 넣은 앱 포함)."""
+    for m in reversed(conv["messages"]):
+        mt = (m.get("meta") or {}) if m["role"] == "assistant" else {}
+        if mt.get("artifact"):
+            art = dict(mt["artifact"])
+        elif mt.get("app"):
+            a = mt["app"]
+            art = {"app_id": a["id"], "name": a.get("name"), "icon": a.get("icon")}
+        else:
+            continue
+        if art.get("app_id") and core.apps.html(art["app_id"]) is None:
+            art.pop("app_id")         # 탭에서 지운 앱이면 아티팩트만 고친다
+        return art if _artifact_html(core, st, art) is not None else None
+    return None
+
+
+def artifact_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
+    """대화에서 '○○ 만들어줘' → 회사 모델로 HTML 아티팩트를 만들어 오른쪽 패널에 보여 준다.
+    prev가 있으면 그 아티팩트를 고치고, 이미 탭에 추가한 앱이면 그 앱도 함께 바뀐다."""
     roles = core.cfg.data["roles"]
     model = roles.get("chat")
     if not model:
@@ -497,11 +528,11 @@ def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
                    "\n".join(f"- {t['server']}/{t['tool']}: {t['description'][:160]} "
                              f"인자 {json.dumps(list((t['inputSchema'].get('properties') or {}).keys()), ensure_ascii=False)}"
                              for t in tl[:40]))
-    old = core.apps.html(prev["id"]) if prev else None
+    old = _artifact_html(core, st, prev) if prev else None
     if old:
         system += APP_EDIT.format(html=old[:60000])
     yield {"t": "model", "v": model}
-    yield {"t": "status", "v": ("앱을 고치는 중…" if old else "앱을 만드는 중…")}
+    yield {"t": "status", "v": ("아티팩트를 고치는 중…" if old else "아티팩트를 만드는 중…")}
     parts, think, last_ping, finish = [], [], time.time(), "stop"
     try:
         for ev in llm.stream(url, key, model, [{"role": "system", "content": system},
@@ -519,7 +550,7 @@ def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
             if time.time() - last_ping > 0.7:
                 last_ping = time.time()
                 n = len("".join(parts))
-                yield {"t": "status", "v": (f"앱 코드를 쓰는 중… {n:,}자" if n else "앱 구조를 생각하는 중…")}
+                yield {"t": "status", "v": (f"코드를 쓰는 중… {n:,}자" if n else "구조를 생각하는 중…")}
     except llm.LLMError as e:
         yield {"t": "error", "v": str(e)}
         return
@@ -528,7 +559,7 @@ def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
         return
     html = extract_html("".join(parts))
     if not html:
-        msg = "앱 코드를 만들지 못했습니다. 요청을 조금 더 구체적으로 다시 말씀해 주세요."
+        msg = "코드를 만들지 못했습니다. 요청을 조금 더 구체적으로 다시 말씀해 주세요."
         mid = st.add_message(cid, "assistant", msg + "\n\n" + "".join(parts)[:3000], model=model)
         yield {"t": "text", "v": msg}
         yield {"t": "done", "msg_id": mid, "model": model}
@@ -536,17 +567,51 @@ def app_events(core: Core, st: Store, cid: str, last: dict, prev: dict | None):
     if "</html>" not in html.lower() and finish == "length":
         yield {"t": "notice", "v": "코드가 길어 끝부분이 잘렸을 수 있습니다. 동작하지 않으면 ‘더 간단하게 다시 만들어줘’라고 해 보세요."}
     meta = html_meta(html)
-    name = (meta.get("name") or (prev or {}).get("name") or _title(last["content"])[:12] or "새 앱")[:30]
+    name = (meta.get("name") or (prev or {}).get("name") or _title(last["content"])[:12] or "새 아티팩트")[:30]
     icon = meta.get("icon") or (prev or {}).get("icon") or "🧩"
-    app = core.apps.add(name, html, icon, app_id=prev["id"] if old else None)
-    info = {"id": app["id"], "name": app["name"], "icon": app["icon"], "updated": bool(old)}
-    text = (f"**{app['icon']} {app['name']}** 앱을 {'고쳤습니다' if old else '만들어 왼쪽 탭 목록에 추가했습니다'}. "
-            f"탭을 눌러 바로 써 보세요.\n\n고칠 점이 있으면 이 대화에서 이어서 말씀해 주세요 (예: “버튼을 더 크게 해줘”).")
+    f = st.save_file(f"{name}.html", html.encode("utf-8"), "text/html", "artifact")
+    info = {"file": f["id"], "name": name, "icon": icon, "size": len(html), "updated": bool(old),
+            "version": int((prev or {}).get("version") or (1 if old else 0)) + 1}
+    tabs = None
+    if prev and prev.get("app_id"):          # 탭에 추가한 앱이면 앱도 새 버전으로
+        app = core.apps.add(name, html, icon, app_id=prev["app_id"])
+        info["app_id"] = app["id"]
+        tabs = core.apps.tabs()
+    if old:
+        text = (f"**{icon} {name}**을(를) 고쳤습니다 (버전 {info['version']}). 오른쪽 패널에서 확인해 보세요."
+                + (" 탭에 추가한 앱도 함께 바뀌었습니다." if tabs else ""))
+    else:
+        text = (f"**{icon} {name}**을(를) 만들었습니다. 오른쪽 패널에서 바로 써 보세요.\n\n"
+                f"고칠 점은 이 대화에서 이어서 말씀해 주세요 (예: “버튼을 더 크게 해줘”). "
+                f"계속 쓰고 싶으면 패널의 **＋ 탭에 추가**를 누르세요.")
     mid = st.add_message(cid, "assistant", text, "".join(think).strip(), model=model,
-                         meta={"app": info, "size": len(html)})
-    yield {"t": "app", "app": info, "tabs": core.apps.tabs()}
+                         meta={"artifact": info, "size": len(html)})
+    yield {"t": "artifact", "artifact": info, "msg_id": mid, **({"tabs": tabs} if tabs else {})}
     yield {"t": "text", "v": text}
     yield {"t": "done", "msg_id": mid, "model": model}
+
+
+def adopt_artifact(core: Core, st: Store, cid: str, msg_id: int) -> dict:
+    """POST /api/artifact/app: 아티팩트를 탭 앱으로 추가(이미 추가했으면 그 앱을 이 버전으로)."""
+    conv = st.conv(cid)
+    m = next((x for x in (conv or {}).get("messages", []) if x["id"] == msg_id and (x.get("meta") or {}).get("artifact")), None)
+    if not m:
+        raise ValueError("아티팩트를 찾지 못했습니다.")
+    art = m["meta"]["artifact"]
+    html = _artifact_html(core, st, {"file": art.get("file")})
+    if html is None:
+        raise ValueError("아티팩트 파일이 지워졌습니다.")
+    # 같은 대화에서 이미 탭에 넣은 앱이 있으면 그 앱을 바꾼다
+    app_id = art.get("app_id") or next((x["meta"]["artifact"].get("app_id") for x in reversed(conv["messages"])
+                                        if (x.get("meta") or {}).get("artifact", {}).get("app_id")), None)
+    if app_id and core.apps.html(app_id) is None:
+        app_id = None
+    app = core.apps.add(art.get("name") or "새 앱", html, art.get("icon") or "🧩", app_id=app_id)
+    meta = dict(m["meta"])
+    meta["artifact"] = dict(art, app_id=app["id"])
+    st.set_meta(m["id"], meta)
+    return {"app": {"id": app["id"], "name": app["name"], "icon": app["icon"], "updated": bool(app_id)},
+            "artifact": meta["artifact"], "tabs": core.apps.tabs()}
 
 
 class ChatRun:
@@ -996,6 +1061,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True})
         if head == "pylibs":
             return self._pylibs(method, seg[1:])
+        if seg == ["artifact", "app"] and method == "POST":
+            b = self.body()
+            st = core.store_for(b.get("incognito"))
+            try:
+                return self.json(adopt_artifact(core, st, str(b.get("conv_id") or ""), int(b.get("msg_id") or 0)))
+            except ValueError as e:
+                return self.err(str(e), 404)
         if head == "mcp":
             return self._mcp(method, seg[1:])
         if head == "plugins":

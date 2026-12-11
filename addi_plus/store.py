@@ -171,6 +171,9 @@ class Store:
         self.touch(cid)
         return cur.lastrowid
 
+    def set_meta(self, msg_id: int, meta: dict):
+        self._x("UPDATE messages SET meta=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), msg_id))
+
     def truncate_from(self, cid: str, msg_id: int):
         """msg_id 이후(포함) 메시지를 지운다 — 질문 고치기·다시 생성에 사용."""
         self._x("DELETE FROM messages WHERE conv_id=? AND id>=?", (cid, msg_id))
@@ -188,8 +191,11 @@ class Store:
 
     def own_file_ids(self, cid: str) -> list[str]:
         ids = []
-        for r in self._x("SELECT files FROM messages WHERE conv_id=?", (cid,)).fetchall():
+        for r in self._x("SELECT files, meta FROM messages WHERE conv_id=?", (cid,)).fetchall():
             ids += json.loads(r["files"] or "[]")
+            art = json.loads(r["meta"] or "{}").get("artifact") or {}
+            if art.get("file"):
+                ids.append(art["file"])
         return ids
 
     def save_file(self, name: str, data: bytes, mime: str, kind: str, text: str = "", note: str = "") -> dict:

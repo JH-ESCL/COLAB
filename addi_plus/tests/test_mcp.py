@@ -178,23 +178,41 @@ class TestAppMaker(Base):
     def setUp(self):
         self.call("/api/connect", {})
 
-    def test_chat_makes_app(self):
+    def test_chat_makes_artifact(self):
         ev = self.call("/api/chat", {"text": "간단한 계산기 만들어줘"})
-        app = next(e for e in ev if e["t"] == "app")["app"]
-        self.assertEqual((app["name"], app["icon"], app["updated"]), ("계산기", "🧮", False))
-        self.assertIn(app["id"], [t["id"] for t in self.call("/api/state")["tabs"]])
-        r, html = self.call(f"/apps/{app['id']}/", raw=True)
+        art_ev = next(e for e in ev if e["t"] == "artifact")
+        art = art_ev["artifact"]
+        self.assertEqual((art["name"], art["icon"], art["updated"], art["version"]), ("계산기", "🧮", False, 1))
+        self.assertNotIn("app_id", art)                     # 탭에는 아직 추가하지 않음
+        tabs_before = [t["id"] for t in self.call("/api/state")["tabs"]]
+        r, html = self.call(f"/api/files/{art['file']}?k={self.core.token}", raw=True)
         self.assertIn(b"1+1=2", html)
-        self.assertIn(b"window.addi", html)       # SDK 주입
         cid = next(e for e in ev if e["t"] == "meta")["conv_id"]
-        # 같은 대화에서 고치기 → 같은 앱이 바뀜
+        msgs = self.call(f"/api/convs/{cid}")["messages"]
+        self.assertEqual(msgs[-1]["meta"]["artifact"]["file"], art["file"])
+        # 같은 대화에서 고치기 → 새 버전
         ev = self.call("/api/chat", {"conv_id": cid, "text": "글자를 빨갛게 바꿔줘"})
-        app2 = next(e for e in ev if e["t"] == "app")["app"]
-        self.assertEqual((app2["id"], app2["updated"]), (app["id"], True))
-        self.assertIn("color:red", self.core.apps.html(app["id"]))
-        # 일반 질문은 앱을 만들지 않음
+        art2 = next(e for e in ev if e["t"] == "artifact")["artifact"]
+        self.assertEqual((art2["updated"], art2["version"]), (True, 2))
+        self.assertNotEqual(art2["file"], art["file"])
+        self.assertEqual([t["id"] for t in self.call("/api/state")["tabs"]], tabs_before)
+        # 탭에 추가
+        mid = self.call(f"/api/convs/{cid}")["messages"][-1]["id"]
+        r = self.call("/api/artifact/app", {"conv_id": cid, "msg_id": mid})
+        aid = r["app"]["id"]
+        self.assertIn(aid, [t["id"] for t in r["tabs"]])
+        self.assertIn("color:red", self.core.apps.html(aid))
+        r_, page = self.call(f"/apps/{aid}/", raw=True)
+        self.assertIn(b"window.addi", page)       # SDK 주입
+        self.assertEqual(self.call(f"/api/convs/{cid}")["messages"][-1]["meta"]["artifact"]["app_id"], aid)
+        # 탭에 추가한 뒤 고치면 앱도 함께 바뀜
+        ev = self.call("/api/chat", {"conv_id": cid, "text": "배경을 크게 바꿔줘"})
+        e3 = next(e for e in ev if e["t"] == "artifact")
+        self.assertEqual((e3["artifact"]["app_id"], e3["artifact"]["version"]), (aid, 3))
+        self.assertIn(aid, [t["id"] for t in e3["tabs"]])
+        # 일반 질문은 아티팩트를 만들지 않음
         ev = self.call("/api/chat", {"text": "앱 만드는 법 알려줘", "no_tools": True})
-        self.assertNotIn("app", [e["t"] for e in ev])
+        self.assertNotIn("artifact", [e["t"] for e in ev])
 
     def test_code_adds_app(self):
         ws = tempfile.mkdtemp()
