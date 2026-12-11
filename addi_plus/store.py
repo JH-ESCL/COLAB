@@ -12,8 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
-AUTHOR = "SJH"
-VERSION = "1.1.0"
+AUTHOR = "송지훈 연구원"
+VERSION = "1.1.1"
 
 
 def app_home() -> Path:

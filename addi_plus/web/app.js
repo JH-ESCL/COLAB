@@ -66,7 +66,7 @@ async function loadState() {
   renderConn();
   renderModelPick();
   renderMcpBadge();
-  $("#author").textContent = S.author; document.title = "ADDi+ v" + S.version; $(".brand").title = "ADDi+ v" + S.version; $("#ver").textContent = "v" + S.version; $("#home-path").textContent = "데이터 폴더: " + S.home;
+  document.title = "ADDi+ v" + S.version; $(".brand").title = "ADDi+ v" + S.version; $("#ver").textContent = "v" + S.version; $("#home-path").textContent = "데이터 폴더: " + S.home;
 }
 
 /* ================================================================ 테마 */
