@@ -14,6 +14,11 @@ import tempfile
 import time
 from pathlib import Path
 
+for _s in (sys.stdout, sys.stderr):          # Windows 콘솔(cp1252)에서 한글 출력이 죽지 않게
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
