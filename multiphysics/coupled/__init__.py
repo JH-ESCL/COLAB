@@ -1,4 +1,4 @@
-"""구조-동역학-공력 단방향 연동 해석 (one-way coupled multiphysics).
+"""구조-동역학-공력 연동 해석 (one-way / two-way coupled multiphysics).
 
     STEP 형상 ─► 공력 해석 (aero_analysis: 패널법)        표면 압력 → 힘·모멘트 [N, N·m]
              ─► 다물체 동역학 (dynamics_fem: dynfem mbd)   공력 하중 시간이력 → 조인트 반력 시간이력

@@ -16,14 +16,14 @@
   [aero] [4/4] matplotlib 그림 출력
   [aero]   01_surface_cp.png
   [aero]   04_loads.png
-  [aero] 완료 (11.9 s) → /home/user/COLAB/multiphysics/examples/wing_pylon/results/aero
+  [aero] 완료 (2.3 s) → /home/user/COLAB/multiphysics/examples/wing_pylon/results/aero
   공력: α=6°, V0=30 m/s, q0=551.3 Pa, CL=+0.3957, CD=+0.02066, Cm=+0.0698
         작용점 하중 F=(-29.382, 0.00047288, 558.44) N, M=(-0.017636, 78.8, -0.00015252) N·m
 [2/3] 다물체 동역학 (dynfem mbd)
   동역학: 공력 하중을 부품 'wing' 의 점 [320, 0, 0] mm 에 (고정 방향), 배율 이력 'gust_1cos'
   동역학: 연결부 힘 요소 ['pitch_spring'] 의 하중도 구조로 전달
   동역학: 최대 반력 |F| 794.01 N, |T| 0.031342 N·m (조인트 'hinge')
-[3/3] 구조 FEM 정적 해석 (step_fea)
+[3/3] 구조 FEM 정적 해석 (step_fea, 임계 시각 응력 복원)
   구조 메시 (step_fea): 절점 64,540, 요소 32,060, 요소 크기 8 mm
   구조 (step_fea): 연결 면 [3], 면 중심 (-5.4034e-17, 1.0807e-16, -50) mm, 조인트 위치 (320, 0, 0) mm
   구조 [max_force] t=0.174 s: F=(-52.107, 0.00084033, 792.3) N, M(면 중심)=(-0.031383, -105.18, -2.1333e-06) N·m
@@ -32,4 +32,4 @@
   구조 [max_moment] t=0.158 s: F=(-48.374, 0.00079035, 743.24) N, M(면 중심)=(-0.029516, -122.02, -2.0065e-06) N·m
         최대 von Mises 3.5462 MPa, 최대 변위 0.092836 mm, 안전계수(SS275) 77.5
         보 이론: 끝단 변위 -0.091055 mm (FE -0.091956), 뿌리 공칭 굽힘+축응력 2.6291 MPa
-완료 (163.7 s). 최대 von Mises 3.5462 MPa @ max_moment (t=0.158 s)
+완료 (120.0 s). 최대 von Mises 3.5462 MPa @ max_moment (t=0.158 s)
