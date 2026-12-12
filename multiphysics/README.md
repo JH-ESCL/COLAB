@@ -44,6 +44,7 @@ STEP 형상을 공력 해석 → 다물체 동역학 → 구조 FEM 으로 **단
   구조 변형(기둥 끝 처짐·회전)이 날개 위치·자세를 바꾸고 다시 공력에 반영됩니다.
 - 실행: `python run_coupled.py examples/wing_pylon/wing_pylon.yaml --mode two_way --out examples/wing_pylon/results_two_way`
 - 비교: `python examples/wing_pylon/compare_modes.py` → `results_compare/comparison.md`
+- 시각화: `python examples/wing_pylon/visualize.py` → `results_visual/01_data_flow.png` (해석별 데이터 흐름도), `02_results_overview.png` (단계별 결과 종합)
 
 ## 실행
 
