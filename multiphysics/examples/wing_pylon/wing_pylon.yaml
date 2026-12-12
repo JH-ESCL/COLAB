@@ -48,6 +48,10 @@ structure:                              # 구조 FEM: step_fea (structural_fea/,
     material: {name: SS275, E: 205000, nu: 0.3, yield: 275}
     supports:
       - {name: base, select: {plane: [z, -1000]}}     # 바닥 고정
+  flexible:                             # 양방향: step_fea 구조를 연결 면 1점 6×6 강성으로 축약해 MBD 에 넣을 때
+    part_name: pylon_top
+    mass_fraction: 0.25                 # 구조 질량 중 지지점에 모을 비율 (외팔보 1차 모드 등가 ≈ 0.24)
+    damping_ratio: 0.02                 # 축약 구조의 1차 모드 감쇠비 (강성 비례)
   beam_check:                           # 선택: 외팔보 이론과 비교 (단면 성질은 make_geometry.section_properties)
     axis: z                             # 기둥 축
     bending: y                          # 굽힘 모멘트 축 (강축)
@@ -57,10 +61,13 @@ structure:                              # 구조 FEM: step_fea (structural_fea/,
     length: 950.0                       # mm
 
 coupling:
+  mode: one_way                         # one_way: 공력 → MBD → 구조 / two_way: 매 시간 단계 서로 되먹임 (--mode 로 바꿀 수 있음)
   aero_to_mbd:
     part: wing                          # 공력 하중을 받는 MBD 부품
     point: [320, 0, 0]                  # 작용점 [MBD 단위] = 공력 모멘트 기준점 (힌지 위치)
-    frame: ground                       # 하중 방향 고정 (양력은 자유류에 수직). part: 날개 자세를 따라 회전
+    frame: ground                       # 단방향: 하중 방향 고정 (양력은 자유류에 수직). part: 날개 자세를 따라 회전
+    rate_point: [600, 0, 0]             # 양방향: ¾ 시위점 [MBD 단위] — 이 점의 수직 속도로 유효 받음각 보정
+    alpha_table: {min: -6, max: 20, step: 2}   # 양방향: 공력 표 받음각 범위 [deg]
     history:                            # 동압 배율 (V(t)/V0)²
       type: gust_1cos
       t0: 0.1                           # [s] 돌풍 시작

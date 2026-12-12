@@ -28,6 +28,11 @@ def run_aero_stage(cfg, out_dir, log, make_plots=True):
     raw["output"] = o
     o["dir"] = os.path.join(out_dir, "aero")
     o.setdefault("show", False)
+    if cfg["coupling"]["mode"] == "two_way":                  # 양방향: 받음각 스윕 → 공력 표
+        lo, hi, st = cfg["coupling"]["aero_to_mbd"]["alpha_table"]
+        a0 = float((raw.get("flow") or {}).get("alpha", 0.0))
+        raw["flow"] = dict(raw.get("flow") or {})
+        raw["flow"]["alpha_sweep"] = sorted(set(np.round(np.arange(lo, hi + 1e-9, st), 6).tolist() + [a0]))
     acfg = load_config(raw)
     res = run_analysis(acfg, log=lambda m: log("  [aero] " + str(m)), make_plots=make_plots)
     roi = cfg["aero"]["roi"]
@@ -36,7 +41,7 @@ def run_aero_stage(cfg, out_dir, log, make_plots=True):
     c = res.primary["coef"][roi]
     F, M = np.asarray(c["F"], float), np.asarray(c["M"], float)
     out = {"roi": roi, "alpha_deg": float(res.primary["alpha"]), "V0_mps": float(res.state["V"]),
-           "q0_Pa": float(res.state["q"]), "mach": float(res.state["M"]), "point_aero_m": p_aero,
+           "q0_Pa": float(res.state["q"]), "mach": float(res.state["M"]), "rho": float(res.state["rho"]), "point_aero_m": p_aero,
            "F_aero_N": F, "M_aero_Nm": M, "F_N": R.T @ F, "M_Nm": R.T @ M,
            "CL": c["CL"], "CD": c["CD"], "Cm": c["Cm"], "panels": int(res.mesh.n),
            "reference": {k: (np.asarray(v).tolist() if k == "moment_center" else v) for k, v in res.ref.items()},
@@ -190,7 +195,14 @@ def pick_instants(t, F, Mface, spec):
     return out
 
 
-def run_structure_stage(cfg, mbd, out_dir, log, quiet=True):
+def make_structure_backend(cfg, log):
+    solver = cfg["structure"]["solver"]
+    base_in = cfg["structure"]["input"]
+    where = cfg["coupling"]["mbd_to_structure"]["where"]
+    return _StepFeaBackend(base_in, where, log) if solver == "step_fea" else _DynfemBackend(base_in, where)
+
+
+def run_structure_stage(cfg, mbd, out_dir, log, quiet=True, backend=None):
     """임계 시각마다 조인트 하중을 구조 모델의 연결 면에 정적 하중(힘 + 면 중심 기준 모멘트)으로 넣어 응력 계산.
 
     solver: step_fea (structural_fea/, 기본) 또는 dynfem (dynamics_fem/ 의 dynfem run)."""
@@ -199,7 +211,7 @@ def run_structure_stage(cfg, mbd, out_dir, log, quiet=True):
     base_in = cfg["structure"]["input"]
     su = struct_length_unit(base_in, solver)
     Ls, Lm = LENGTH[su], LENGTH[mbd["length_unit"]]
-    backend = _StepFeaBackend(base_in, m2s["where"], log) if solver == "step_fea" else _DynfemBackend(base_in, m2s["where"])
+    backend = backend or make_structure_backend(cfg, log)
     c_m, tags = backend.center_m, backend.faces
     P_m = mbd["joint_location"] * Lm + m2s["translate"] * Ls          # 조인트 위치 (구조 좌표, m)
     F, T = mbd["F_on_structure_N"], mbd["T_on_structure_Nm"]

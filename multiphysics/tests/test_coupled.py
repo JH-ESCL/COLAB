@@ -144,3 +144,104 @@ def test_outputs_written(coarse):
     assert js["structure"]["cases"][0]["max_von_mises_MPa"] > 0
     for c in js["structure"]["cases"]:
         assert os.path.exists(os.path.join(c["dir"], c["vm_image"])), c["vm_image"]
+
+
+# ---------------------------------------------------------------- 3. 양방향
+def _cantilever(tmp_path, L=200.0, H=20.0):
+    import gmsh
+
+    p = str(tmp_path / "cantilever.step")
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setString("Geometry.OCCTargetUnit", "MM")      # 앞선 dynfem 이 남긴 단위(m) 설정을 되돌림
+    gmsh.model.occ.addBox(0, 0, 0, L, H, H)
+    gmsh.model.occ.synchronize()
+    gmsh.write(p)
+    gmsh.finalize()
+    return p
+
+
+def test_condensed_stiffness_matches_beam_theory(tmp_path):
+    """step_fea 6×6 축약 유연도 = 외팔보 이론 (끝단 힘·모멘트)."""
+    from coupled.stages import _StepFeaBackend
+    from coupled.two_way import condense_stiffness
+
+    L, H, E = 200.0, 20.0, 205000.0
+    inp = {"step_file": _cantilever(tmp_path, L, H), "mesh_size": 4,
+           "material": {"E": E, "nu": 0.3}, "supports": [{"name": "root", "select": {"plane": ["x", 0]}}]}
+    be = _StepFeaBackend(inp, {"plane": ["x", L]}, lambda *a: None)
+    c = condense_stiffness(be, lambda *a: None)
+    C = c["C"]                                          # SI
+    EI = E * 1e6 * (H * 1e-3) ** 4 / 12
+    Lm = L * 1e-3
+    G = E / 2.6 * 1e6
+    shear = Lm / (5 / 6 * G * (H * 1e-3) ** 2)           # Timoshenko 전단 처짐
+    assert C[2, 2] == pytest.approx(Lm ** 3 / (3 * EI) + shear, rel=0.04)       # uz / Fz
+    assert C[4, 4] == pytest.approx(Lm / EI, rel=0.04)                          # θy / My
+    assert C[2, 4] == pytest.approx(-Lm ** 2 / (2 * EI), rel=0.04)              # uz / My (θy+ → uz−)
+    assert C[0, 0] == pytest.approx(Lm / (E * 1e6 * (H * 1e-3) ** 2), rel=0.04)  # 축방향
+    assert c["asymmetry"] < 1e-3
+    assert c["mass_kg"] == pytest.approx(7.85e-6 * L * H * H, rel=1e-6)
+
+
+def test_two_way_requires_step_fea():
+    cfg = load_coupled_config(os.path.join(EX, "wing_pylon.yaml"))
+    import yaml
+
+    raw = yaml.safe_load(open(os.path.join(EX, "wing_pylon.yaml"), encoding="utf-8"))
+    raw["_base_dir"] = EX
+    raw["structure"] = {"solver": "dynfem", "input": "structure_dynfem.yaml"}
+    raw["coupling"]["mode"] = "two_way"
+    with pytest.raises(ValueError):
+        load_coupled_config(raw)
+    assert cfg["coupling"]["mode"] == "one_way"
+
+
+@pytest.fixture(scope="module")
+def two_way(tmp_path_factory):
+    cfg = load_coupled_config(os.path.join(EX, "wing_pylon.yaml"), mode="two_way")
+    cfg["aero"]["input"]["geometry"]["mesh"].update(max_panels=1200)
+    cfg["mbd"]["input"]["analysis"]["dynamic"].update(end_time=0.35, steps=140)
+    cfg["structure"]["input"]["mesh_size"] = 16                     # 축약용 직접 분해 메모리 절약
+    cfg["coupling"]["mbd_to_structure"]["instants"] = ["max_force"]
+    cfg["output"]["dir"] = str(tmp_path_factory.mktemp("two_way"))
+    return cfg, run_coupled(cfg, quiet=True)
+
+
+def test_two_way_static_aeroelastic_equilibrium(two_way):
+    """t=0: 힌지 축 모멘트 평형 (공력(α_eff) + 중력 + 스프링 = 0), 정적 비틀림 = 닫힌 해."""
+    cfg, S = two_way
+    aero, mbd = S["_stages"]["aero"], S["_stages"]["mbd"]
+    rec = mbd["rec"]
+    part = mbd["summary"]["parts"][0]
+    m, cm = part["mass_kg"], np.asarray(part["cm"]) * 1e-3
+    P = np.asarray(cfg["coupling"]["aero_to_mbd"]["point"]) * 1e-3
+    th = np.radians(mbd["pitch_deg"][0])
+    R = np.array([[np.cos(th), 0, np.sin(th)], [0, 1, 0], [-np.sin(th), 0, np.cos(th)]])
+    Mg = np.cross(R @ (cm - P), m * np.array([0, 0, -9.80665]))[1]
+    Ms = rec.data["pitch_spring.torque"][0] * 1e-3                  # N·mm → N·m (날개가 받는 값)
+    Ma = mbd["aero_M_Nm"][0, 1]
+    assert abs(Ma + Mg + Ms) < 1e-3 * abs(Ma)
+    # 닫힌 해: kt·θ = M(α0) + dM/dα·θ + Mg (선형 공력, 작은 각)
+    from coupled.two_way import aero_tables
+
+    al, _, Mt = aero_tables(aero["_res"], "total")
+    a0 = np.radians(aero["alpha_deg"])
+    dM = np.interp(a0 + 0.02, al, Mt[:, 1]) - np.interp(a0 - 0.02, al, Mt[:, 1])
+    kt = 31440 * 1e-3 * 180 / np.pi                                   # N·m/rad
+    th_pred = (aero["M_Nm"][1] + Mg) / (kt - dM / 0.04)
+    assert np.radians(mbd["joint_angle"][1][0]) == pytest.approx(th_pred, rel=0.03)
+    assert mbd["alpha_eff_deg"][0] > aero["alpha_deg"] + 1.0         # 정적 공탄성 비틀림으로 받음각 증가
+
+
+def test_two_way_interface_force_balance(two_way):
+    """t=0: 구조가 받는 힘 = 공력(α_eff) + (날개 + 지지점 집중 질량) 무게."""
+    _, S = two_way
+    mbd = S["_stages"]["mbd"]
+    m = sum(p["mass_kg"] for p in mbd["summary"]["parts"])
+    F_exp = mbd["aero_F_N"][0] + m * np.array([0, 0, -9.80665])
+    np.testing.assert_allclose(mbd["F_on_structure_N"][0], F_exp, atol=2e-3 * np.linalg.norm(F_exp))
+    c = S["structure"]["cases"][0]
+    np.testing.assert_allclose(c["reaction_total_N"], -np.asarray(c["F_N"]), atol=1e-2)
+    # 양방향은 단방향보다 하중이 큼 (공력 강성 저하 → 피치 증폭)
+    assert S["mbd"]["max_joint_force_N"] > 1000.0                  # 단방향 예제는 794 N
