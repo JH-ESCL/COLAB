@@ -21,7 +21,9 @@ def load_input(path):
     return cfg
 
 
-def run_mbd(config, quiet=False):
+def run_mbd(config, quiet=False, extra_elements=None):
+    """extra_elements: 선택. callable(sysm) → 힘 요소 리스트 (apply/measure/energy 를 가진 객체).
+    연동 해석처럼 상태에 따라 바뀌는 외부 하중(공력, 축약 구조 강성 등)을 모델에 더할 때 씁니다."""
     from .model import build_model
 
     cfg = load_input(config) if isinstance(config, str) else dict(config)
@@ -32,6 +34,8 @@ def run_mbd(config, quiet=False):
     os.makedirs(od, exist_ok=True)
     log = Log(os.path.join(od, "log.txt"), quiet)
     sysm = build_model(cfg, log)
+    if extra_elements is not None:
+        sysm.elements.extend(extra_elements(sysm))
     U = sysm.units
     S = {"model": sysm.name, "units": {"length": U.length, "angle": U.angle, "force": "N", "mass": "kg", "time": "s"},
          "gravity": (sysm.g / U.L).tolist()}
