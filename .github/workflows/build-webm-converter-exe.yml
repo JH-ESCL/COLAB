@@ -1,0 +1,65 @@
+name: Build WebMConverter.exe
+
+on:
+  push:
+    paths:
+      - "webm_converter/**"
+      - ".github/workflows/build-webm-converter-exe.yml"
+  pull_request:
+    paths:
+      - "webm_converter/**"
+      - ".github/workflows/build-webm-converter-exe.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: webm_converter
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Unit tests
+        run: python -m unittest tests.test_core -v
+
+      - name: Build exe
+        run: python -m PyInstaller --onefile --windowed --name WebMConverter --version-file version_info.txt --collect-all imageio_ffmpeg --collect-all tkinterdnd2 app.py
+
+      - name: Smoke test (convert a small WebM, auto-close)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\WebMConverter.exe -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "exe did not exit" }
+          if ($p.ExitCode -ne 0) { throw "exe exited with code $($p.ExitCode)" }
+          Write-Host "Smoke test passed"
+          Write-Host ("Size: {0:N1} MB" -f ((Get-Item dist\WebMConverter.exe).Length / 1MB))
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WebMConverter-windows
+          path: webm_converter/dist/WebMConverter.exe
+
+      - name: Publish to release "webm-converter-latest" (login-free download)
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=webm-converter-latest
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "WebM → MP4 변환기 (latest build)" \
+              --notes "WebM 동영상을 MP4로 바꾸는 Windows 프로그램입니다. WebMConverter.exe를 내려받아 실행하세요."
+          fi
+          gh release upload "$TAG" dist/WebMConverter.exe -R "$GITHUB_REPOSITORY" --clobber
+          echo "Download: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/WebMConverter.exe"
