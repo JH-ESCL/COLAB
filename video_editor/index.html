@@ -324,18 +324,27 @@ function ensureAudio(){
     mixBus = actx.createGain(); mixBus.connect(exportDest);
     // 내보내기(WebCodecs) 때 섞인 소리를 직접 받아 인코더로 보내는 탭
     if(actx.createScriptProcessor){ tapIn = actx.createScriptProcessor(4096, 2, 2); const mute = actx.createGain(); mute.gain.value = 0;
-      tapIn.connect(mute); mute.connect(actx.destination); tapIn.onaudioprocess = e => wcCaptureAudio(e.inputBuffer); }
+      tapIn.connect(mute); mute.connect(actx.destination); tapIn.onaudioprocess = wcCaptureAudio; }
   }
   S.media.forEach(connectMedia);
 }
-function connectMedia(m){
-  if(!actx || m.gain || m.type === 'image') return;
-  try { const src = actx.createMediaElementSource(m.el); const g = actx.createGain();
-    src.connect(g); g.connect(monitor); g.connect(mixBus); m.gain = g; }
-  catch(e){ console.warn('오디오 연결 실패', e); }
+// 영상 파일마다 재생 요소 2개(el, el2)를 번갈아 씀 → 같은 파일의 다음 클립을 미리 탐색해 두어 컷 전환 때 멈춤이 없음
+const els = m => m.type === 'video' ? [m.el, m.el2].filter(Boolean) : m.type === 'audio' ? [m.el] : [];
+function elFor(idx){ // 타임라인 idx 번째 클립이 쓸 재생 요소
+  const c = S.clips[idx]; const m = mediaOf(c); if(m.type !== 'video' || !m.el2) return m.el;
+  let k = 0; for(let j = idx - 1; j >= 0 && S.clips[j].mediaId === c.mediaId; j--) k++;
+  return k % 2 ? m.el2 : m.el;
 }
-function setGain(m, v){ if(!m) return; v = Math.max(0, v);
-  if(m.gain) m.gain.gain.setTargetAtTime(v, actx.currentTime, 0.015); else m.el.volume = clamp(v, 0, 1); }
+function connectMedia(m){
+  if(!actx) return;
+  for(const el of els(m)){ if(el._g) continue;
+    try { const src = actx.createMediaElementSource(el); const g = actx.createGain();
+      src.connect(g); g.connect(monitor); g.connect(mixBus); el._g = g; }
+    catch(e){ console.warn('오디오 연결 실패', e); } }
+}
+function setGain(el, v){ if(!el) return; v = Math.max(0, v);
+  if(el._g) el._g.gain.setTargetAtTime(v, actx.currentTime, 0.015); else el.volume = clamp(v, 0, 1); }
+function pauseAll(except){ S.media.forEach(m => els(m).forEach(e => { if(e !== except && !e.paused) e.pause(); })); }
 
 /* =========================================================
    불러오기
@@ -383,13 +392,14 @@ async function importFiles(list){
         if(type === 'video'){
           m.w = el.videoWidth; m.h = el.videoHeight;
           if(!m.w || !m.h) m.type = 'audio';           // 영상 트랙이 없는 파일 → 음악으로 처리
-          else { if(el.readyState < 2) await once(el, 'loadeddata', 8000).catch(()=>{}); m.thumb = await makeThumb(el, m); }
+          else { if(el.readyState < 2) await once(el, 'loadeddata', 8000).catch(()=>{}); m.thumb = await makeThumb(el, m);
+            const el2 = document.createElement('video'); el2.preload = 'auto'; el2.playsInline = true; el2.src = url; $('#pool').appendChild(el2); m.el2 = el2; }
         }
       }
       S.media.push(m); connectMedia(m); added++;
     } catch(e){
       console.error(e); toast('불러오기 실패 (브라우저가 이 형식을 지원하지 않을 수 있음): ' + f.name);
-      if(m.el && m.el.remove) m.el.remove(); URL.revokeObjectURL(url);
+      [m.el, m.el2].forEach(e => e && e.remove && e.remove()); URL.revokeObjectURL(url);
     }
   }
   renderLib();
@@ -472,7 +482,7 @@ function removeMedia(id){
   pause(); commit();
   S.clips = S.clips.filter(c => c.mediaId !== id); if(S.bgm && S.bgm.mediaId === id) S.bgm = null;
   S.media.splice(S.media.indexOf(m), 1);
-  if(m.el && m.el.pause){ m.el.pause(); m.el.remove(); }
+  els(m).forEach(e => { e.pause(); e.remove(); });
   renderLib(); renderAll(); seekTo(S.playhead);
 }
 
@@ -489,25 +499,26 @@ function previewFrame(){
   const L = layout(); const i = indexAt(S.playhead); if(i < 0) return;
   const it = L[i], m = mediaOf(it.clip); if(m.type !== 'video') return;
   const src = clamp(it.clip.in + (Math.min(S.playhead, it.end - 1e-3) - it.start) * it.clip.speed, 0, m.duration);
-  if(Math.abs(m.el.currentTime - src) > 1e-3) m.el.currentTime = src;
+  const el = elFor(i); if(Math.abs(el.currentTime - src) > 1e-3) el.currentTime = src;
 }
 async function startClip(idx){
   const token = ++playToken; const L = layout(); const it = L[idx]; if(!it){ finish(); return; }
   activeIdx = idx; const c = it.clip, m = mediaOf(c);
-  S.media.forEach(x => { if(x.type === 'video' && x !== m && !x.el.paused) x.el.pause(); });
+  const v = m.type === 'video' ? elFor(idx) : null;
+  S.media.forEach(x => { if(x.type === 'video') els(x).forEach(e => { if(e !== v && !e.paused) e.pause(); }); });
   if(m.type === 'image'){ transitioning = false; preseek(idx); return; }
-  const v = m.el; v.playbackRate = c.speed;
+  v.playbackRate = c.speed;
   const src = c.in + (S.playhead - it.start) * c.speed;
   if(Math.abs(v.currentTime - src) > 0.08 || v.ended){ transitioning = true; if(!v.paused) v.pause(); await seekEl(v, src); }
   if(token !== playToken || !S.playing) return;
-  setGain(m, c.volume/100 * fadeAlpha(it, S.playhead));
+  setGain(v, c.volume/100 * fadeAlpha(it, S.playhead));
   transitioning = false;
   try { await v.play(); } catch(e){ console.warn(e); }
   preseek(idx);
 }
-function preseek(idx){ // 다음 클립이 다른 파일이면 미리 탐색해 두어 끊김을 줄임
-  const L = layout(); const cur = L[idx], nx = L[idx+1]; if(!nx) return;
-  const nm = mediaOf(nx.clip); if(nm.type === 'video' && nm !== mediaOf(cur.clip)) nm.el.currentTime = nx.clip.in;
+function preseek(idx){ // 다음 클립의 재생 요소를 미리 탐색해 두어 끊김을 줄임
+  const nx = S.clips[idx+1]; if(!nx || mediaOf(nx).type !== 'video') return;
+  const ne = elFor(idx+1); if(ne !== (mediaOf(S.clips[idx]).type === 'video' ? elFor(idx) : null)) ne.currentTime = nx.in;
 }
 function advance(dt){
   if(transitioning) return;
@@ -515,24 +526,24 @@ function advance(dt){
   const c = it.clip, m = mediaOf(c);
   if(m.type === 'image'){ S.playhead += dt; if(S.playhead >= it.end - 1e-4){ nextClip(L); return; } }
   else {
-    const v = m.el; S.playhead = clamp(it.start + (v.currentTime - c.in) / c.speed, it.start, it.end);
+    const v = elFor(activeIdx); S.playhead = clamp(it.start + (v.currentTime - c.in) / c.speed, it.start, it.end);
     if(v.currentTime >= c.out - 0.02 || v.ended){ nextClip(L); return; }
-    setGain(m, c.volume/100 * fadeAlpha(it, S.playhead));
+    setGain(v, c.volume/100 * fadeAlpha(it, S.playhead));
   }
   if(S.bgm){ const bm = S.media.find(x => x.id === S.bgm.mediaId); const tot = L[L.length-1].end;
-    let g = S.bgm.volume/100; if(S.bgm.fadeOut > 0) g *= clamp((tot - S.playhead) / S.bgm.fadeOut, 0, 1); setGain(bm, g); }
+    let g = S.bgm.volume/100; if(S.bgm.fadeOut > 0) g *= clamp((tot - S.playhead) / S.bgm.fadeOut, 0, 1); if(bm) setGain(bm.el, g); }
 }
 function nextClip(L){
   const it = L[activeIdx]; S.playhead = it.end;
   if(activeIdx + 1 >= L.length){ finish(); return; }
   const cur = mediaOf(it.clip), nx = L[activeIdx+1];
-  if(cur.type === 'video' && mediaOf(nx.clip) !== cur) cur.el.pause();
+  if(cur.type === 'video'){ const ce = elFor(activeIdx); if(mediaOf(nx.clip).type !== 'video' || elFor(activeIdx+1) !== ce) ce.pause(); }
   startClip(activeIdx + 1);
 }
 function syncBgm(){
   if(!S.bgm || !S.playing) return; const m = S.media.find(x => x.id === S.bgm.mediaId); if(!m) return;
   const d = m.duration; let pos = S.bgm.offset + S.playhead; if(S.bgm.loop && d > 0) pos %= d;
-  if(pos < d){ m.el.loop = !!S.bgm.loop; m.el.currentTime = pos; setGain(m, S.bgm.volume/100); m.el.play().catch(()=>{}); }
+  if(pos < d){ m.el.loop = !!S.bgm.loop; m.el.currentTime = pos; setGain(m.el, S.bgm.volume/100); m.el.play().catch(()=>{}); }
   else m.el.pause();
 }
 function play(){
@@ -543,7 +554,7 @@ function play(){
 }
 function pause(){
   S.playing = false; playToken++; transitioning = false;
-  S.media.forEach(m => { if(m.type !== 'image' && !m.el.paused) m.el.pause(); });
+  pauseAll();
   updatePlayBtn();
 }
 function finish(){ pause(); S.playhead = total(); if(S.exporting) endExport(); }
@@ -584,11 +595,11 @@ function draw(t){
   const L = layout();
   if(L.length){
     const tt = Math.min(t, L[L.length-1].end - 1e-4);
-    const it = L.find(x => tt >= x.start && tt < x.end);
-    if(it){ const c = it.clip, m = mediaOf(c);
-      const ready = m.type === 'image' ? m.el.complete : m.el.readyState >= 2;
+    const i = L.findIndex(x => tt >= x.start && tt < x.end), it = L[i];
+    if(it){ const c = it.clip, m = mediaOf(c), el = m.type === 'video' ? elFor(i) : m.el;
+      const ready = m.type === 'image' ? el.complete : el.readyState >= 2;
       if(ready){ ctx.globalAlpha = fadeAlpha(it, t); ctx.filter = filterStr(c);
-        drawMedia(m.el, m.w, m.h, c); ctx.globalAlpha = 1; ctx.filter = 'none'; } }
+        drawMedia(el, m.w, m.h, c); ctx.globalAlpha = 1; ctx.filter = 'none'; } }
   }
   textBoxes = [];
   for(const tx of S.texts) if(t >= tx.start && t < tx.end) drawText(tx, t);
@@ -631,7 +642,7 @@ function loop(ts){
   const dt = Math.max(0, (ts - lastTs) / 1000); lastTs = ts;
   if(S.playing) advance(dt);
   if(!transitioning) draw(S.playhead);
-  if(wc) wcCaptureVideo();
+  if(wc) wcCaptureVideo(ts);
   updatePlayheadUI(); updateTimeUI();
   if(S.exporting) updateExportUI();
   requestAnimationFrame(loop);
@@ -1086,12 +1097,13 @@ async function startExport(){
   $('#exErr').textContent = ''; $('#exSetup').hidden = true; $('#exRun').hidden = false; $('#exBar').style.width = '0%'; $('#exTxt').textContent = '준비 중…';
   S.exporting = true; exportCancelled = false;
   pause(); S.playhead = 0;
-  const L = layout(); const m0 = mediaOf(L[0].clip); if(m0.type === 'video') await seekEl(m0.el, L[0].clip.in);
+  const m0 = mediaOf(S.clips[0]); if(m0.type === 'video') await seekEl(elFor(0), S.clips[0].in);
   draw(0);
   try { if(opt.kind === 'wc') startWC(opt, bps); else startMR(opt, bps); }
   catch(e){ abortExport(e.message || String(e)); return; }
+  if(wc && wc.aenc && tapIn){ mixBus.connect(tapIn); await new Promise(r => setTimeout(r, 250)); } // 소리 탭을 미리 돌려둠
   exportStart = performance.now();
-  if(wc){ wc.t0 = performance.now(); wc.running = true; if(wc.aenc && tapIn) mixBus.connect(tapIn); }
+  if(wc) wc.running = true; // 기준 시각(t0)은 다음 화면 갱신 때 정함
   play();
 }
 /* --- 방식 1: WebCodecs 로 H.264 를 직접 인코딩 → MP4 파일로 묶기 --- */
@@ -1106,27 +1118,71 @@ function startWC(opt, bps){
   venc.configure({ ...opt.vcfg, bitrate:bps });
   let aenc = null;
   if(opt.acfg){ aenc = new AudioEncoder({ output:(c, m) => muxer.addAudioChunk(c, m), error:fail }); aenc.configure(opt.acfg); }
-  wc = { venc, aenc, muxer, fps:P.fps, frame:0, samples:0, t0:0, running:false, failed:false };
+  wc = { venc, aenc, muxer, fps:P.fps, last:-1, t0:0, running:false, failed:false, gen:Math.random(),
+    rvfc:'requestVideoFrameCallback' in HTMLVideoElement.prototype };
+  if(wc.rvfc){ const gen = wc.gen; S.media.forEach(m => { if(m.type === 'video') els(m).forEach(el => el.requestVideoFrameCallback((n, d) => wcOnVideoFrame(el, gen, n, d))); }); }
 }
-function wcCaptureVideo(){
+function wcEmit(slot){ // 현재 캔버스를 출력 프레임 번호 slot 으로 인코딩
+  wc.last = slot;
+  if(wc.venc.state !== 'configured' || wc.venc.encodeQueueSize >= 30) return;
+  const f = new VideoFrame(cv, { timestamp:Math.round(slot * 1e6 / wc.fps), duration:Math.round(1e6 / wc.fps) });
+  wc.venc.encode(f, { keyFrame: slot % (wc.fps * 2) === 0 }); f.close();
+}
+// 화면 갱신마다: 영상 프레임이 채우지 않은 출력 프레임(사진 클립, 탐색 대기 등)을 현재 화면으로 채움
+function wcCaptureVideo(ts){
   if(!wc || !wc.running) return;
-  const el = (performance.now() - wc.t0) / 1000, dur = Math.round(1e6 / wc.fps);
-  if(el - wc.frame / wc.fps > 0.5) wc.frame = Math.floor(el * wc.fps); // 오래 멈췄으면(탭 전환 등) 건너뜀
-  while(wc.frame / wc.fps <= el){
-    if(wc.venc.state !== 'configured') return;
-    if(wc.venc.encodeQueueSize < 30){
-      const f = new VideoFrame(cv, { timestamp:Math.round(wc.frame * 1e6 / wc.fps), duration:dur });
-      wc.venc.encode(f, { keyFrame: wc.frame % (wc.fps * 2) === 0 }); f.close(); }
-    wc.frame++;
-  }
+  if(!wc.t0){ wc.t0 = ts - (wc.rvfc ? 0 : 250 / wc.fps); wc.ctxT0 = ctxTimeAt(wc.t0); wc.last = -1; }
+  // 영상 클립 재생 중에는 영상 프레임 콜백에 우선권을 줌(1.5프레임 늦게 채움). 사진 클립이면 바로 채움
+  const cur = S.clips[activeIdx], vidActive = wc.rvfc && S.playing && cur && mediaOf(cur).type === 'video';
+  const target = Math.floor((ts - wc.t0) / 1000 * wc.fps - (vidActive ? 1.5 : 0));
+  if(target - wc.last > wc.fps) wc.last = target - 1; // 오래 멈췄으면(탭 전환 등) 건너뜀
+  while(wc.last < target) wcEmit(wc.last + 1);
 }
-function wcCaptureAudio(buf){
-  if(!wc || !wc.running || !wc.aenc || wc.aenc.state !== 'configured') return;
-  const n = buf.length, data = new Float32Array(n * 2);
-  for(let c = 0; c < 2; c++) data.set(buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)), c * n);
-  const ad = new AudioData({ format:'f32-planar', sampleRate:buf.sampleRate, numberOfFrames:n, numberOfChannels:2,
-    timestamp:Math.round(wc.samples * 1e6 / buf.sampleRate), data });
-  wc.aenc.encode(ad); ad.close(); wc.samples += n;
+// 영상 프레임이 실제로 화면에 표시될 때마다 호출 → 원본 프레임을 하나도 빠뜨리거나 겹치지 않게 담음
+function wcOnVideoFrame(el, gen, now, md){
+  if(!wc || wc.gen !== gen) return;
+  el.requestVideoFrameCallback((n, d) => wcOnVideoFrame(el, gen, n, d));
+  if(!wc.running || !wc.t0 || !S.playing || transitioning) return;
+  const it = layout()[activeIdx]; if(!it || mediaOf(it.clip).type !== 'video' || elFor(activeIdx) !== el) return;
+  const c = it.clip; if(md.mediaTime < c.in - 0.05 || md.mediaTime > c.out + 0.05) return;
+  // 클립 구간의 첫 프레임만 표시 시각으로 위치를 잡고, 이후는 원본 프레임 시간(mediaTime)으로 정확히 계산
+  if(!wc.seg || wc.seg.token !== playToken){
+    const s0 = Math.max(wc.last + 1, Math.round((md.expectedDisplayTime - wc.t0) / 1000 * wc.fps));
+    wc.seg = { token:playToken, slot0:s0, media0:md.mediaTime };
+  }
+  const slot = wc.seg.slot0 + Math.round((md.mediaTime - wc.seg.media0) / c.speed * wc.fps);
+  if(slot <= wc.last) return;
+  while(wc.last < slot - 1) wcEmit(wc.last + 1);  // 비어 있는 칸은 직전 화면으로
+  draw(clamp(it.start + (md.mediaTime - c.in) / c.speed, it.start, it.end)); wcEmit(slot);
+}
+// performance.now() 시각 → 오디오 컨텍스트의 '렌더링' 시각.
+// (WebAudio로 보낸 영상 요소는 스피커 출력이 아니라 그래프가 소리를 가져가는 시점에 화면을 맞춤 → 출력 지연은 더하지 않음)
+function ctxTimeAt(perfMs){
+  if(actx.getOutputTimestamp){ const o = actx.getOutputTimestamp();
+    if(o.performanceTime > 0) return o.contextTime + (actx.baseLatency || 0) + (actx.outputLatency || 0) + (perfMs - o.performanceTime) / 1000; }
+  return actx.currentTime + (perfMs - performance.now()) / 1000;
+}
+function encodeAudio(planes, n, sr, tsSec){ // planes: [L, R] Float32Array
+  const data = new Float32Array(n * 2); data.set(planes[0].subarray(0, n), 0); data.set(planes[1].subarray(0, n), n);
+  const ad = new AudioData({ format:'f32-planar', sampleRate:sr, numberOfFrames:n, numberOfChannels:2, timestamp:Math.round(tsSec * 1e6), data });
+  wc.aenc.encode(ad); ad.close();
+}
+// 소리는 내보내기 시작 시각(t0)을 기준으로 정확히 0초부터 이어 붙임: t0 이전 부분은 잘라내고, 늦게 시작하면 무음으로 채움
+function wcCaptureAudio(e){
+  if(!wc || !wc.running || !wc.t0 || !wc.aenc || wc.aenc.state !== 'configured') return;
+  const buf = e.inputBuffer, n = buf.length, sr = buf.sampleRate;
+  // ScriptProcessor 입력 블록은 playbackTime 보다 두 블록 앞에서 만들어진 소리
+  let start = wc.audioNext != null ? wc.audioNext : (e.playbackTime - 2 * n / sr) - wc.ctxT0;
+  if(!isFinite(start)) start = 0;
+  wc.audioNext = start + n / sr;
+  const ch = [0, 1].map(c => buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)));
+  if(wc.audioStarted !== true){
+    wc.audioStarted = true;
+    if(start > 0){ const pad = Math.round(start * sr), z = new Float32Array(pad); encodeAudio([z, z], pad, sr, 0); }
+    else if(start < 0){ const skip = Math.round(-start * sr); if(skip >= n){ wc.audioStarted = false; return; }
+      encodeAudio(ch.map(a => a.subarray(skip)), n - skip, sr, 0); return; }
+  }
+  encodeAudio(ch, n, sr, Math.max(0, start));
 }
 async function finishWC(){
   const w = wc; w.running = false; if(tapIn) try { mixBus.disconnect(tapIn); } catch(e){}
