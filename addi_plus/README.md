@@ -110,7 +110,7 @@ await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev
   - 누가 보고 누가 올릴지는 그 폴더의 파일 서버 권한으로 관리합니다.
 
 ## 실행
-- `ADDiPlus.exe`: 앱 창으로 실행합니다(Edge WebView2). 창을 띄울 수 없으면 브라우저로 엽니다.
+- `ADDiPlus.exe`: 앱 창으로 실행합니다(Edge WebView2). 창을 띄울 수 없으면 Edge(없으면 Chrome)를 앱 모드 창으로 엽니다 — 기본 브라우저가 Internet Explorer여도 IE로 열지 않습니다. 그래도 IE로 열리면 "Edge로 열기" 안내가 나옵니다.
 - `ADDiPlus.exe --run-python script.py`: PC에 파이썬이 없어도 ADDi+에 들어 있는 파이썬으로 실행합니다.
 - 개발할 때: `pip install -r requirements.txt` 후 `python main.py`
 - 테스트:

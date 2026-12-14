@@ -340,6 +340,26 @@
 
 <div class="slash-menu" id="slash-menu" hidden></div>
 <div id="toast"></div>
+<div id="old-browser" style="display:none;position:fixed;inset:0;z-index:99999;background:#fff;color:#222;font:15px/1.6 'Malgun Gothic',sans-serif;padding:48px">
+  <h2 style="margin:0 0 12px">이 브라우저에서는 ADDi+가 동작하지 않습니다</h2>
+  <p>지금 화면은 <b>Internet Explorer</b>(또는 오래된 브라우저)로 열렸습니다. ADDi+는 <b>Microsoft Edge</b>나 <b>Chrome</b>에서 동작합니다.</p>
+  <p><a id="ob-edge" href="#" style="display:inline-block;padding:8px 16px;background:#0067c0;color:#fff;border-radius:6px;text-decoration:none">Edge로 열기</a></p>
+  <p>버튼이 안 되면 아래 주소를 복사해 Edge나 Chrome 주소창에 붙여넣으세요. (ADDi+ 실행 중에만 열립니다)</p>
+  <input id="ob-url" readonly style="width:100%;max-width:560px;padding:6px;font:14px monospace" onclick="this.select()">
+  <p style="color:#666;font-size:13px">자주 이렇다면 Windows 설정 → 앱 → 기본 앱에서 웹 브라우저를 Edge로 바꾸거나, Microsoft Edge WebView2 런타임을 설치하면 ADDi+가 자체 창으로 열립니다.</p>
+</div>
+<script>
+// IE·구형 브라우저: 아래 앱 코드를 못 돌려 로고만 남으므로 안내를 띄운다 (ES3로 작성)
+(function () {
+  var old = !!document.documentMode || !window.fetch || !window.Promise || typeof Symbol === "undefined";
+  if (!old) return;
+  var u = location.href.split("#")[0];
+  document.getElementById("old-browser").style.display = "block";
+  document.getElementById("ob-url").value = u;
+  document.getElementById("ob-edge").href = "microsoft-edge:" + u;
+  var sh = document.getElementById("shell"); if (sh) sh.style.display = "none";
+})();
+</script>
 <script src="/static/app.js"></script>
 <script src="/static/code.js"></script>
 </body>

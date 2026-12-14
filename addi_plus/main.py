@@ -15,6 +15,7 @@ import runpy
 import sys
 import threading
 import time
+import subprocess
 import webbrowser
 from pathlib import Path
 
@@ -270,6 +271,33 @@ def open_window(core, url: str, version: str) -> str:
         return "fallback"
 
 
+def _find_browser() -> str:
+    """Edge → Chrome 순으로 실행 파일을 찾는다 (기본 브라우저가 IE인 PC 대비)."""
+    rels = (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe")
+    bases = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+    for rel in rels:
+        for base in bases:
+            if base and (Path(base) / rel).is_file():
+                return str(Path(base) / rel)
+    return ""
+
+
+def open_browser(home: Path, url: str) -> None:
+    """브라우저로 열기. 기본 브라우저가 IE면 로고만 뜨고 멈추므로 Edge/Chrome을 직접 앱 모드로 연다."""
+    if os.name == "nt":
+        exe = _find_browser()
+        if exe:
+            try:
+                subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={home / 'browser'}",
+                                  "--no-first-run", "--no-default-browser-check", "--window-size=1320,860"])
+                startup_log(home, f"브라우저 창으로 엶: {Path(exe).name}")
+                return
+            except OSError as e:
+                startup_log(home, f"{Path(exe).name} 실행 실패: {e}")
+        startup_log(home, "Edge/Chrome을 찾지 못해 기본 브라우저로 엽니다 (IE면 화면이 안 뜰 수 있음)")
+    webbrowser.open(url)
+
+
 def smoke_test() -> int:
     import json
     import tempfile
@@ -320,7 +348,7 @@ def main() -> int:
         url += "#tab=" + "".join(c for c in a.tab if c.isalnum() or c in "-_")
     if not a.browser and open_window(core, url, VERSION) == "closed":
         return 0
-    webbrowser.open(url)
+    open_browser(core.home, url)
     print(f"ADDi+ {VERSION} — {url}")
     # 브라우저 모드: 화면이 2분 넘게 신호를 보내지 않으면(탭을 닫으면) 스스로 종료
     t0 = time.time()
