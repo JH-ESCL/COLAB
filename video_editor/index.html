@@ -115,7 +115,12 @@ header .tools{display:flex;gap:6px;align-items:center}
 
 /* modal */
 #modal,#verModal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:100}
-#verModal.hidden{display:none}
+#verModal.hidden,#convModal.hidden{display:none}
+#convModal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:100}
+#convList{max-height:45vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.cjob{background:var(--panel2);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.cname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmsg{font-size:12px;color:var(--muted)}.cmsg.bad{color:var(--danger)}
 #verBtn{font-size:11px;padding:1px 7px;margin-left:6px;color:var(--muted);border-radius:10px;vertical-align:1px}
 #verList{max-height:60vh;overflow:auto;margin:0 -4px;padding:0 4px}
 .ver{border-top:1px solid var(--line);padding:10px 0}
@@ -155,6 +160,7 @@ body.dragover #canvasWrap::after{content:"여기에 놓아서 불러오기";posi
       <button id="bUndo" title="실행 취소 (Ctrl+Z)">↶ 취소</button>
       <button id="bRedo" title="다시 실행 (Ctrl+Shift+Z)">↷ 다시</button>
       <span class="sep"></span>
+      <button id="bConv" title="WebM/MKV 파일을 MP4로 변환">🔄 MP4 변환</button>
       <button id="bShot" title="현재 프레임을 PNG로 저장">📷 프레임 저장</button>
       <button id="bExport" class="primary">⬇ 내보내기</button>
     </div>
@@ -245,6 +251,17 @@ body.dragover #canvasWrap::after{content:"여기에 놓아서 불러오기";posi
     </div>
   </div>
 </div>
+<div id="convModal" class="hidden">
+  <div class="mbox" style="width:min(560px,92vw)">
+    <h3>WebM → MP4 변환</h3>
+    <div class="info" style="margin-top:-6px">WebM·MKV 영상을 어디서나 재생되는 MP4(H.264)로 바꿉니다. 인터넷 연결이 필요 없고, 파일은 이 컴퓨터 밖으로 나가지 않습니다.</div>
+    <label class="f"><span>화질</span><select id="convQ"><option value="normal">보통 (용량 작게)</option><option value="high" selected>높음</option><option value="best">최고 (용량 크게)</option></select></label>
+    <div class="row2" style="margin-bottom:10px"><button class="primary" id="convPick">📂 파일 선택</button><span class="info" style="margin:6px 0 0">또는 이 창에 끌어다 놓기 · 여러 개 가능</span></div>
+    <input type="file" id="convFile" multiple accept=".webm,.mkv,video/webm,video/x-matroska" hidden>
+    <div id="convList"></div>
+    <div class="mfoot"><button id="convCancel" class="danger" hidden>변환 중지</button><button id="convClose">닫기</button></div>
+  </div>
+</div>
 <div id="verModal" class="hidden">
   <div class="mbox" style="width:min(560px,92vw)">
     <h3>버전 기록</h3>
@@ -267,6 +284,11 @@ If you want to offset all timestamps of a track such that the first one is zero,
    버전 기록 (새 버전을 낼 때 맨 위에 추가하고 CHANGELOG.md 도 같이 고칠 것)
    ========================================================= */
 const VERSIONS = [
+  { v:'1.3.0', date:'2026-12-14', notes:[
+    'WebM → MP4 변환 도구 추가 (위쪽 "🔄 MP4 변환" 버튼) — 여러 파일 한꺼번에, 인터넷 연결 없이 변환',
+    'VP8·VP9·AV1 영상을 H.264로, 소리는 AAC로 바꿈 (AAC 인코더가 없는 환경에서는 Opus 그대로 유지). MKV 안의 H.264는 가능하면 화질 손실 없이 그대로 옮김',
+    'Chrome으로 만든 WebM(이 편집기의 WebM 내보내기 포함)을 변환해도 색이 밝아지지 않도록 색 범위를 그대로 유지',
+    '변환한 파일을 바로 편집기로 불러오기' ] },
   { v:'1.2.0', date:'2026-12-14', notes:[
     '화면 왼쪽 위에 버전 표시, 누르면 버전 기록을 볼 수 있음' ] },
   { v:'1.1.1', date:'2026-12-14', notes:[
@@ -1272,6 +1294,282 @@ const closeModal = () => { $('#modal').classList.add('hidden'); $('#exVideo').pa
 $('#exClose').addEventListener('click', closeModal); $('#exClose2').addEventListener('click', closeModal);
 
 /* =========================================================
+   WebM → MP4 변환기 (WebCodecs: 원본 디코딩 → H.264 인코딩 → MP4 묶기, 파일은 컴퓨터 밖으로 나가지 않음)
+   ========================================================= */
+// --- WebM / MKV(Matroska) 읽기 ---
+function demuxMKV(buf){
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), N = buf.byteLength;
+  const vint = (p, keep) => { const b = u8[p]; let len = 1, mask = 0x80; while(len <= 8 && !(b & mask)){ len++; mask >>= 1; }
+    if(len > 8) throw new Error('파일 구조를 읽을 수 없습니다 (WebM/MKV가 아니거나 손상됨)');
+    let val = keep ? b : (b & (mask - 1)), ones = (b & (mask - 1)) === mask - 1;
+    for(let i = 1; i < len; i++){ const x = u8[p + i]; val = val * 256 + x; if(x !== 0xFF) ones = false; }
+    return { val, len, unknown: !keep && ones }; };
+  const hdr = p => { const id = vint(p, true), sz = vint(p + id.len, false); return { id:id.val, size: sz.unknown ? -1 : sz.val, data: p + id.len + sz.len }; };
+  const uint = (p, n) => { let v = 0; for(let i = 0; i < n; i++) v = v * 256 + u8[p + i]; return v; };
+  const flt = (p, n) => n === 4 ? dv.getFloat32(p) : dv.getFloat64(p);
+  const str = (p, n) => new TextDecoder().decode(u8.subarray(p, p + n)).replace(/\0+$/, '');
+  const each = (p, end, fn) => { while(p < end - 1){ const h = hdr(p); const e = h.size < 0 ? end : Math.min(end, h.data + h.size); fn(h, e); p = e; } };
+  const TOP = new Set([0x114D9B74, 0x1549A966, 0x1654AE6B, 0x1F43B675, 0x1C53BB6B, 0x1043A770, 0x1254C367, 0x1941A469]);
+  let scale = 1e6, duration = 0; const tracks = [], byNum = {}, blocks = [];
+  function parseTracks(p, end){ each(p, end, (h, e) => { if(h.id !== 0xAE) return;
+    const t = { num:0, type:0, codec:'', priv:null, w:0, h:0, rate:8000, ch:1, defDur:0, encoded:false };
+    each(h.data, e, (c, ce) => { const d = c.data, n = ce - d;
+      if(c.id === 0xD7) t.num = uint(d, n); else if(c.id === 0x83) t.type = uint(d, n); else if(c.id === 0x86) t.codec = str(d, n);
+      else if(c.id === 0x63A2) t.priv = u8.slice(d, ce); else if(c.id === 0x23E383) t.defDur = uint(d, n); else if(c.id === 0x6D80) t.encoded = true;
+      else if(c.id === 0xE0) each(d, ce, (v, ve) => { if(v.id === 0xB0) t.w = uint(v.data, ve - v.data); else if(v.id === 0xBA) t.h = uint(v.data, ve - v.data);
+        else if(v.id === 0x55B0) each(v.data, ve, (k, ke) => { if(k.id === 0x55B9) t.range = uint(k.data, ke - k.data); }); });
+      else if(c.id === 0xE1) each(d, ce, (a, ae) => { if(a.id === 0xB5) t.rate = flt(a.data, ae - a.data); else if(a.id === 0x9F) t.ch = uint(a.data, ae - a.data); });
+    });
+    tracks.push(t); byNum[t.num] = t; }); }
+  function block(p, end, tc, key, simple){
+    const tn = vint(p, false); p += tn.len; const t = byNum[tn.val]; if(!t) return;
+    const rel = dv.getInt16(p); p += 2; const flags = u8[p++]; if(simple) key = !!(flags & 0x80);
+    const ts = (tc + rel) * scale / 1000, lacing = (flags >> 1) & 3;
+    if(!lacing){ blocks.push({ t, ts, key, data:u8.subarray(p, end) }); return; }
+    const count = u8[p++] + 1, sizes = [];
+    if(lacing === 1){ for(let i = 0; i < count - 1; i++){ let s = 0, b; do { b = u8[p++]; s += b; } while(b === 255); sizes.push(s); } }
+    else if(lacing === 3){ const f = vint(p, false); p += f.len; sizes.push(f.val); let prev = f.val;
+      for(let i = 1; i < count - 1; i++){ const v = vint(p, false); p += v.len; prev += v.val - (2 ** (7 * v.len - 1) - 1); sizes.push(prev); } }
+    else { const each = (end - p) / count; for(let i = 0; i < count - 1; i++) sizes.push(each); }
+    sizes.push(end - p - sizes.reduce((a, b) => a + b, 0));
+    const fd = t.defDur ? t.defDur / 1000 : 20000;
+    sizes.forEach((s, i) => { blocks.push({ t, ts: ts + i * fd, key, data:u8.subarray(p, p + s) }); p += s; });
+  }
+  function parseCluster(p, cend, segEnd){
+    const end = cend < 0 ? segEnd : Math.min(cend, segEnd); let tc = 0;
+    while(p < end - 1){
+      const h = hdr(p);
+      if(cend < 0 && TOP.has(h.id)) return p;          // 크기를 모르는 클러스터: 다음 최상위 요소에서 끝
+      const e = h.data + h.size; if(h.size < 0 || e > N) return N; // 잘린 파일
+      if(h.id === 0xE7) tc = uint(h.data, h.size);
+      else if(h.id === 0xA3) block(h.data, e, tc, true, true);
+      else if(h.id === 0xA0){ let bp = -1, be = 0, ref = false;
+        each(h.data, e, (c, ce) => { if(c.id === 0xA1){ bp = c.data; be = ce; } else if(c.id === 0xFB) ref = true; });
+        if(bp >= 0) block(bp, be, tc, !ref, false); }
+      p = e;
+    }
+    return end;
+  }
+  let p = 0, seg = false;
+  while(p < N - 1){ const h = hdr(p);
+    if(h.id === 0x18538067){ seg = true; const end = h.size < 0 ? N : Math.min(N, h.data + h.size); let q = h.data;
+      while(q < end - 1){ let c; try { c = hdr(q); } catch(e){ break; }
+        if(c.id === 0x1F43B675){ q = parseCluster(c.data, c.size < 0 ? -1 : c.data + c.size, end); continue; }
+        const ce = c.size < 0 ? end : Math.min(end, c.data + c.size);
+        if(c.id === 0x1549A966) each(c.data, ce, (i, ie) => { if(i.id === 0x2AD7B1) scale = uint(i.data, ie - i.data); else if(i.id === 0x4489) duration = flt(i.data, ie - i.data); });
+        else if(c.id === 0x1654AE6B) parseTracks(c.data, ce);
+        q = ce; }
+      break; }
+    if(h.size < 0) break; p = h.data + h.size; }
+  if(!seg) throw new Error('WebM/MKV 파일이 아닙니다');
+  return { tracks, blocks, duration: duration * scale / 1e9 };
+}
+// VP9 키프레임 헤더에서 color_range(0~255 풀레인지 여부) 읽기
+function vp9FullRange(d){
+  let bit = 0; const rd = n => { let v = 0; for(let i = 0; i < n; i++){ v = (v << 1) | ((d[bit >> 3] >> (7 - (bit & 7))) & 1); bit++; } return v; };
+  if(rd(2) !== 2) return null; const lo = rd(1), hi = rd(1), prof = (hi << 1) + lo; if(prof === 3) rd(1);
+  if(rd(1)) return null; if(rd(1) !== 0) return null; rd(2);       // show_existing, frame_type(0=키), show_frame, error_res
+  if(rd(8) !== 0x49 || rd(8) !== 0x83 || rd(8) !== 0x42) return null;
+  if(prof >= 2) rd(1); const cs = rd(3); return cs === 7 ? true : !!rd(1);
+}
+// 트랙 코덱 → WebCodecs 코덱 문자열
+function vCodecOf(t){
+  const pr = t.priv;
+  if(t.codec === 'V_VP8') return { codec:'vp8' };
+  if(t.codec === 'V_VP9'){ let prof = 0, lvl = 10, bd = 8;
+    if(pr) for(let i = 0; i + 2 < pr.length; i += 2 + pr[i+1]){ const id = pr[i], v = pr[i+2]; if(id === 1) prof = v; else if(id === 2) lvl = v || 10; else if(id === 3) bd = v; }
+    return { codec:`vp09.${String(prof).padStart(2,'0')}.${String(lvl).padStart(2,'0')}.${String(bd).padStart(2,'0')}` }; }
+  if(t.codec === 'V_AV1'){ let c = 'av01.0.08M.08';
+    if(pr && pr.length >= 4){ const prof = pr[1] >> 5, lvl = pr[1] & 31, tier = pr[2] >> 7, hb = (pr[2] >> 6) & 1, tw = (pr[2] >> 5) & 1;
+      c = `av01.${prof}.${String(lvl).padStart(2,'0')}${tier ? 'H' : 'M'}.${hb ? (tw ? '12' : '10') : '08'}`; }
+    return { codec:c, description: pr || undefined }; }
+  if(t.codec === 'V_MPEG4/ISO/AVC' && pr) return { codec:'avc1.' + [...pr.slice(1, 4)].map(x => x.toString(16).padStart(2,'0')).join(''), description:pr, copy:true };
+  return null;
+}
+function aCodecOf(t){
+  const base = { sampleRate:Math.round(t.rate), numberOfChannels:t.ch };
+  if(t.codec === 'A_OPUS') return { ...base, codec:'opus', description:t.priv || undefined, mux:'opus' };
+  if(t.codec === 'A_VORBIS') return { ...base, codec:'vorbis', description:t.priv };
+  if(t.codec === 'A_AAC' || t.codec.startsWith('A_AAC')) return { ...base, codec:'mp4a.40.2', description:t.priv || undefined, mux:'aac' };
+  if(t.codec === 'A_FLAC') return { ...base, codec:'flac', description:t.priv };
+  return null;
+}
+const sleep0 = () => new Promise(r => setTimeout(r, 0));
+
+async function convertToMp4(file, quality, onProgress, isCancelled){
+  if(!window.VideoDecoder || !window.VideoEncoder) throw new Error('이 브라우저는 변환 기능(WebCodecs)을 지원하지 않습니다. 최신 Chrome / Edge 를 사용하세요.');
+  onProgress(0, '파일 읽는 중…');
+  const buf = await file.arrayBuffer();
+  const { tracks, blocks, duration } = demuxMKV(buf);
+  const vt = tracks.find(t => t.type === 1), at = tracks.find(t => t.type === 2);
+  if(!vt) throw new Error('영상 트랙이 없습니다');
+  if(vt.encoded || (at && at.encoded)) throw new Error('압축/암호화된 트랙은 지원하지 않습니다');
+  const vc = vCodecOf(vt); if(!vc) throw new Error(`지원하지 않는 영상 코덱입니다 (${vt.codec})`);
+  const vblocks = blocks.filter(b => b.t === vt), ablocks = at ? blocks.filter(b => b.t === at) : [];
+  if(!vblocks.length) throw new Error('영상 데이터가 없습니다');
+  // H.264 는 그대로 옮기되, B프레임(표시 순서 ≠ 저장 순서)이 있으면 MP4 시작 시점이 어긋나므로 다시 인코딩
+  if(vc.copy && vblocks.some((b, i) => i && b.ts < vblocks[i-1].ts)) vc.copy = false;
+  const total = Math.max(duration, (vblocks[vblocks.length-1].ts - vblocks[0].ts) / 1e6) || 1;
+  const W = vt.w & ~1, H = vt.h & ~1;
+  let fps = 30; if(vt.defDur) fps = Math.round(1e9 / vt.defDur);
+  else if(vblocks.length > 10){ const d = (vblocks[10].ts - vblocks[0].ts) / 10; if(d > 0) fps = Math.round(1e6 / d); }
+  fps = clamp(fps || 30, 1, 120);
+
+  // 영상: AVC면 그대로 복사, 아니면 디코딩 → H.264 인코딩
+  let vcfg = null;
+  if(!vc.copy){
+    const k = { normal:0.06, high:0.1, best:0.16 }[quality] || 0.1;
+    const bps = clamp(Math.round(W * H * fps * k), 1e6, 60e6);
+    vcfg = await pickAvc(W, H, fps, bps);
+    if(!vcfg) throw new Error(`이 브라우저에서 H.264 인코딩을 쓸 수 없습니다 (${W}×${H}, ${fps}fps)`);
+    const dsup = await VideoDecoder.isConfigSupported({ codec:vc.codec, codedWidth:vt.w, codedHeight:vt.h, description:vc.description }).catch(() => ({ supported:false }));
+    if(!dsup.supported) throw new Error(`이 브라우저가 원본 영상(${vc.codec})을 읽지 못합니다`);
+  }
+  // 소리: Opus/Vorbis/FLAC → AAC 로 변환(가능하면), 안 되면 Opus 그대로 / AAC 는 그대로 복사
+  let audioMode = 'none', ac = null, aEncCfg = null, aMux = null;
+  if(at && ablocks.length){
+    ac = aCodecOf(at);
+    if(ac){
+      const canDec = ac.mux === 'aac' ? true : (window.AudioDecoder && (await AudioDecoder.isConfigSupported({ codec:ac.codec, sampleRate:ac.sampleRate, numberOfChannels:ac.numberOfChannels, description:ac.description }).catch(() => ({}))).supported);
+      if(ac.mux === 'aac'){ audioMode = 'copy'; aMux = 'aac'; }
+      else if(canDec && window.AudioEncoder){
+        const decRate = ac.codec === 'opus' ? 48000 : ac.sampleRate;
+        for(const [codec, mux] of [['mp4a.40.2','aac'],['opus','opus']]){
+          const cfg = { codec, sampleRate:decRate, numberOfChannels:ac.numberOfChannels, bitrate:192000 };
+          if((await AudioEncoder.isConfigSupported(cfg).catch(() => ({}))).supported){ aEncCfg = cfg; aMux = mux; break; } }
+        if(aMux === 'aac') audioMode = 'transcode';
+        else if(ac.mux === 'opus'){ audioMode = 'copy'; aMux = 'opus'; }
+        else if(aEncCfg){ audioMode = 'transcode'; }
+      } else if(ac.mux === 'opus'){ audioMode = 'copy'; aMux = 'opus'; }
+    }
+  }
+  const muxer = new Mp4Muxer.Muxer({ target:new Mp4Muxer.ArrayBufferTarget(),
+    video:{ codec:'avc', width:vc.copy ? vt.w : W, height:vc.copy ? vt.h : H },
+    audio: audioMode === 'none' ? undefined : { codec:aMux, numberOfChannels: audioMode === 'transcode' ? aEncCfg.numberOfChannels : ac.numberOfChannels,
+      sampleRate: audioMode === 'transcode' ? aEncCfg.sampleRate : (aMux === 'opus' ? 48000 : ac.sampleRate) },
+    fastStart:'in-memory', firstTimestampBehavior:'cross-track-offset' });
+
+  let err = null; const fail = e => { if(!err) err = e instanceof Error ? e : new Error(String(e)); };
+  const t0 = Math.min(vblocks.reduce((m, b) => Math.min(m, b.ts), Infinity), ablocks.length ? ablocks[0].ts : Infinity);
+  // H.264 복사: B프레임이 있으면 표시 순서(PTS)와 디코딩 순서가 달라 DTS 를 따로 계산
+  let vDts = null;
+  if(vc.copy){ const pts = vblocks.map(b => Math.round(b.ts - t0)), sorted = [...pts].sort((a, b) => a - b);
+    let delay = 0; pts.forEach((x, i) => { delay = Math.max(delay, sorted[i] - x); }); vDts = sorted.map(x => x - delay); }
+  let venc = null, vdec = null, adec = null, aenc = null, lastKey = -Infinity;
+  if(!vc.copy){
+    // 원본 프레임의 색 정보(특히 0~255 풀레인지 여부)를 MP4에 그대로 기록 — 안 하면 Chrome이 만든 WebM이 더 밝게 보임
+    let srcColor = null;
+    venc = new VideoEncoder({ error:fail, output:(c, m) => {
+      if(m && m.decoderConfig && srcColor) m.decoderConfig.colorSpace = { ...m.decoderConfig.colorSpace, ...srcColor };
+      try { muxer.addVideoChunk(c, m); } catch(e){ fail(e); } } });
+    venc.configure({ ...vcfg, latencyMode:'quality' });
+    vdec = new VideoDecoder({ error:fail, output: frame => {
+      if(!srcColor && frame.colorSpace){ const cs = frame.colorSpace.toJSON(); srcColor = {};
+        for(const k of ['primaries','transfer','matrix','fullRange']) if(cs[k] != null) srcColor[k] = cs[k]; }
+      let f = frame;
+      if(frame.codedWidth !== W || frame.codedHeight !== H || frame.visibleRect.width !== W || frame.visibleRect.height !== H){
+        f = new VideoFrame(frame, { visibleRect:{ x:0, y:0, width:W, height:H } }); frame.close(); }
+      const key = f.timestamp - lastKey >= 2e6; if(key) lastKey = f.timestamp;
+      try { venc.encode(f, { keyFrame:key }); } catch(e){ fail(e); }
+      f.close(); } });
+    // Chrome 디코더는 풀레인지 정보를 놓치는 경우가 있어 파일에서 직접 읽어 알려줌
+    let full = vt.range === 2 ? true : vt.range === 1 ? false : null;
+    if(full === null && vt.codec === 'V_VP9'){ const k = vblocks.find(b => b.key); if(k) full = vp9FullRange(k.data); }
+    vdec.configure({ codec:vc.codec, codedWidth:vt.w, codedHeight:vt.h, description:vc.description,
+      ...(full ? { colorSpace:{ fullRange:true, matrix:'bt709', primaries:'bt709', transfer:'bt709' } } : {}) });
+  }
+  if(audioMode === 'transcode'){
+    aenc = new AudioEncoder({ output:(c, m) => { try { muxer.addAudioChunk(c, m); } catch(e){ fail(e); } }, error:fail }); aenc.configure(aEncCfg);
+    adec = new AudioDecoder({ error:fail, output: d => { try { aenc.encode(d); } catch(e){ fail(e); } d.close(); } });
+    adec.configure({ codec:ac.codec, sampleRate:ac.sampleRate, numberOfChannels:ac.numberOfChannels, description:ac.description });
+  }
+  const aMeta = audioMode === 'copy' ? { decoderConfig:{ codec:aMux === 'aac' ? 'mp4a.40.2' : 'opus', sampleRate:aMux === 'opus' ? 48000 : ac.sampleRate,
+    numberOfChannels:ac.numberOfChannels, description:ac.description } } : undefined;
+  const vMeta = vc.copy ? { decoderConfig:{ codec:vc.codec, codedWidth:vt.w, codedHeight:vt.h, description:vc.description } } : undefined;
+
+  // 영상·소리 블록을 시간 순서대로 넣음 (메모리를 아끼려고 처리 대기열이 차면 잠깐 기다림)
+  const closeAll = () => [vdec, venc, adec, aenc].forEach(x => { if(x && x.state !== 'closed') try { x.close(); } catch(e){} });
+  try {
+  let started = false, firstA = true, firstV = true, n = 0, lastUi = 0, vi = 0, ai = 0;
+  // 영상·소리를 각자 원래(디코딩) 순서를 지키면서 시간 순으로 번갈아 처리
+  const vKey = i => vc.copy ? vDts[i] : vblocks[i].ts - t0;
+  const fdur = Math.round(1e6 / fps);
+  const durOf = (arr, i, def) => { const d = i + 1 < arr.length ? Math.round(arr[i+1].ts - arr[i].ts) : def; return d > 0 && d < 5e6 ? d : def; };
+  while(vi < vblocks.length || ai < ablocks.length){
+    if(err) throw err; if(isCancelled()) throw new Error('취소됨');
+    const takeV = ai >= ablocks.length || (vi < vblocks.length && vKey(vi) <= ablocks[ai].ts - t0);
+    const i = takeV ? vi++ : ai++, b = takeV ? vblocks[i] : ablocks[i];
+    const ts = Math.max(0, Math.round(b.ts - t0));
+    if(takeV){
+      if(!started){ if(!b.key) continue; started = true; }
+      if(vc.copy){ muxer.addVideoChunk(new EncodedVideoChunk({ type:b.key ? 'key' : 'delta', timestamp:ts, duration:fdur, data:b.data }), firstV ? vMeta : undefined, ts, ts - vDts[i]); firstV = false; }
+      else { while(vdec.decodeQueueSize > 6 || venc.encodeQueueSize > 6){ if(err) throw err; await sleep0(); }
+        vdec.decode(new EncodedVideoChunk({ type:b.key ? 'key' : 'delta', timestamp:ts, duration:durOf(vblocks, i, fdur), data:b.data })); }
+    } else if(audioMode === 'copy'){
+      muxer.addAudioChunk(new EncodedAudioChunk({ type:'key', timestamp:ts, duration:durOf(ablocks, i, 20000), data:b.data }), firstA ? aMeta : undefined); firstA = false;
+    } else if(audioMode === 'transcode'){
+      while(adec.decodeQueueSize > 20 || aenc.encodeQueueSize > 20){ if(err) throw err; await sleep0(); }
+      adec.decode(new EncodedAudioChunk({ type:'key', timestamp:ts, duration:durOf(ablocks, i, 20000), data:b.data }));
+    }
+    if(++n % 30 === 0){ const now = performance.now(); if(now - lastUi > 150){ lastUi = now; onProgress(clamp(ts / 1e6 / total, 0, 1), '변환 중…'); await sleep0(); } }
+  }
+  onProgress(1, '마무리 중…');
+  if(vdec){ await vdec.flush(); await venc.flush(); }
+  if(adec){ await adec.flush(); await aenc.flush(); }
+  if(err) throw err;
+  muxer.finalize();
+  } finally { closeAll(); }
+  const aName = audioMode === 'none' ? '소리 없음' : (aMux === 'aac' ? 'AAC' : 'Opus') + (audioMode === 'copy' ? '(원본 유지)' : '');
+  return { blob:new Blob([muxer.target.buffer], { type:'video/mp4' }),
+    info:`${vc.copy ? vt.w : W}×${vc.copy ? vt.h : H} · H.264${vc.copy ? '(원본 유지)' : ''} · ${aName}` };
+}
+
+// --- 변환기 창 ---
+const convJobs = []; let convBusy = false, convCancel = false;
+function openConv(){ pause(); $('#convModal').classList.remove('hidden'); renderConv(); }
+function convAdd(files){
+  for(const f of files){
+    const ok = /\.(webm|mkv)$/i.test(f.name) || /webm|matroska/.test(f.type);
+    convJobs.push({ id:uid(), file:f, name:f.name, status: ok ? 'wait' : 'error', msg: ok ? '대기 중' : 'WebM / MKV 파일만 변환할 수 있어요', p:0 });
+  }
+  renderConv(); runConv();
+}
+function renderConv(){
+  $('#convList').innerHTML = convJobs.length ? convJobs.map(j => `<div class="cjob" data-id="${j.id}">
+      <div class="cname" title="${esc(j.name)}">${esc(j.name)}</div>
+      <div class="cmsg ${j.status === 'error' ? 'bad' : ''}">${esc(j.msg)}</div>
+      ${j.status === 'run' ? `<div class="bar"><div style="height:100%;width:${(j.p*100).toFixed(1)}%;background:linear-gradient(90deg,var(--accent),#7c5cff)"></div></div>` : ''}
+      ${j.status === 'done' ? `<div class="row2"><a class="btn primary" href="${j.url}" download="${esc(j.outName)}">⬇ 다운로드</a><button data-act="toEditor">🎬 편집기로 불러오기</button></div>` : ''}
+    </div>`).join('') : '<div class="info" style="text-align:center;padding:16px 0">변환할 파일을 선택하거나 이 창에 끌어다 놓으세요</div>';
+  $('#convCancel').hidden = !convBusy;
+}
+async function runConv(){
+  if(convBusy) return; convBusy = true; convCancel = false;
+  for(const j of convJobs){
+    if(j.status !== 'wait') continue;
+    j.status = 'run'; j.p = 0; j.msg = '준비 중…'; renderConv(); const st = performance.now();
+    try {
+      const r = await convertToMp4(j.file, $('#convQ').value, (p, msg) => { j.p = p; j.msg = `${msg} ${(p*100).toFixed(0)}%`;
+        const el = document.querySelector(`.cjob[data-id="${j.id}"]`); if(el){ el.querySelector('.cmsg').textContent = j.msg; const b = el.querySelector('.bar>div'); if(b) b.style.width = (p*100).toFixed(1) + '%'; } },
+        () => convCancel);
+      j.blob = r.blob; j.url = URL.createObjectURL(r.blob); j.outName = j.name.replace(/\.(webm|mkv)$/i, '') + '.mp4';
+      j.status = 'done'; j.msg = `완료 · ${r.info} · ${(r.blob.size/1048576).toFixed(1)} MB · ${((performance.now()-st)/1000).toFixed(1)}초`;
+    } catch(e){ j.status = 'error'; if(e.message === '취소됨') j.msg = '변환을 취소했어요'; else { console.error(e); j.msg = '실패: ' + (e.message || e); } }
+    renderConv();
+  }
+  convBusy = false; renderConv();
+}
+$('#bConv').addEventListener('click', openConv);
+$('#convPick').addEventListener('click', () => $('#convFile').click());
+$('#convFile').addEventListener('change', e => { convAdd([...e.target.files]); e.target.value = ''; });
+$('#convClose').addEventListener('click', () => $('#convModal').classList.add('hidden'));
+$('#convCancel').addEventListener('click', () => { convCancel = true; });
+$('#convList').addEventListener('click', e => {
+  const b = e.target.closest('[data-act="toEditor"]'); if(!b) return; const j = convJobs.find(x => x.id === b.closest('.cjob').dataset.id); if(!j) return;
+  $('#convModal').classList.add('hidden'); importFiles([new File([j.blob], j.outName, { type:'video/mp4' })]);
+});
+
+/* =========================================================
    툴바 / 단축키 / 파일 드롭
    ========================================================= */
 $('#bImport').addEventListener('click', () => $('#fileIn').click());
@@ -1289,7 +1587,7 @@ $('#bShot').addEventListener('click', () => { noUI = true; draw(S.playhead); noU
 document.addEventListener('click', e => { const b = e.target.closest('button'); if(b) b.blur(); });
 
 window.addEventListener('keydown', e => {
-  if(S.exporting) return;
+  if(S.exporting || !$('#convModal').classList.contains('hidden')) return;
   const t = e.target, tag = t.tagName;
   const typing = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && t.type !== 'checkbox');
   if(typing){ if(e.key === 'Escape') t.blur(); return; }
@@ -1316,7 +1614,8 @@ const isFileDrag = e => [...(e.dataTransfer?.types || [])].includes('Files');
 window.addEventListener('dragenter', e => { if(isFileDrag(e)){ dragDepth++; document.body.classList.add('dragover'); } });
 window.addEventListener('dragleave', e => { if(isFileDrag(e) && --dragDepth <= 0){ dragDepth = 0; document.body.classList.remove('dragover'); } });
 window.addEventListener('dragover', e => { if(isFileDrag(e)) e.preventDefault(); });
-window.addEventListener('drop', e => { if(!isFileDrag(e)) return; e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover'); importFiles(e.dataTransfer.files); });
+window.addEventListener('drop', e => { if(!isFileDrag(e)) return; e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
+  if(!$('#convModal').classList.contains('hidden')) convAdd([...e.dataTransfer.files]); else importFiles(e.dataTransfer.files); });
 window.addEventListener('beforeunload', e => { if(S.clips.length){ e.preventDefault(); e.returnValue = ''; } });
 
 /* 버전 기록 창 */
