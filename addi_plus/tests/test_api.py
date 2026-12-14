@@ -300,3 +300,25 @@ class TestSaveFile(Base):
             self.assertEqual(asked, ["결과.csv", "a.csv"])
         finally:
             self.core.save_dialog = None
+
+    def test_make_doc_from_app(self):
+        """addi.makeDoc → /api/doc/build: 마크다운을 Word·PPT·PDF로 저장 창에 저장."""
+        d = Path(tempfile.mkdtemp())
+        asked = []
+        self.core.save_dialog = lambda name: (asked.append(name), str(d / name))[1]
+        md = "# 3분기 결과 보고\n## 1. 개요\n- 매출 112억 달성함\n## 2. 실적\n| 구분 | 목표 | 실적 |\n|---|---|---|\n| 서울 | 40 | 46 |"
+        try:
+            for fmt, magic in (("docx", b"PK"), ("pptx", b"PK"), ("pdf", b"%PDF")):
+                r = self.call("/api/doc/build", {"markdown": md, "format": fmt})
+                self.assertEqual(Path(r["path"]).name, f"3분기 결과 보고.{fmt}")
+                self.assertTrue(Path(r["path"]).read_bytes().startswith(magic))
+            r = self.call("/api/doc/build", {"markdown": md, "format": "docx", "name": "내 보고서.docx"})
+            self.assertEqual(Path(r["path"]).name, "내 보고서.docx")
+            self.core.save_dialog = lambda name: None
+            self.assertTrue(self.call("/api/doc/build", {"markdown": md, "format": "docx"}).get("cancelled"))
+            with self.assertRaises(Exception):
+                self.call("/api/doc/build", {"markdown": md, "format": "exe"})
+            with self.assertRaises(Exception):
+                self.call("/api/doc/build", {"markdown": "  ", "format": "docx"})
+        finally:
+            self.core.save_dialog = None

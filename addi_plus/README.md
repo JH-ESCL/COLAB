@@ -46,7 +46,8 @@
   - 서버가 도구 호출(function calling)을 지원하지 않으면 글 방식(`<tool_call>`)으로 자동 전환합니다.
   - “○○ 앱 만들어줘”라고 하면 HTML 파일을 만든 뒤 `add_app` 도구로 ADDi+ 탭에 추가합니다.
 - **HTML 앱**: HTML 파일 하나로 된 도구를 탭으로 추가하거나 지울 수 있습니다(왼쪽 아래 ＋).
-  - 기본으로 *메일 작성* 앱이 들어 있습니다.
+  - 기본으로 *메일 작성*, *보고서 도우미* 앱이 들어 있습니다.
+  - **보고서 도우미**: ✍️ 초안 쓰기(주간·결과·기획·검토·출장·회의록·이슈 보고 구성, 팀장/임원 보고), 📋 개조식으로(□ ○ - 기호도), ✨ 문장 다듬기(바꾼 점 표시), 📌 요약(3줄·1페이지·임원용), 📊 표·수치 해설(엑셀 표를 붙이면 합계·평균·달성률을 프로그램이 먼저 계산), 🔍 검토·피드백(고칠 점 표·빠진 내용·수치 일관성). 모르는 내용은 노란 [확인 필요]로 표시하고, 결과는 Word·PPT·PDF로 저장하거나 다른 도구로 이어서 쓸 수 있습니다.
 
 ## MCP·플러그인 (설정 → MCP·플러그인)
 - **MCP 서버**를 붙이면 대화·코딩 탭의 AI가 그 도구를 씁니다. 도구를 쓰기 전에 허용 여부를 묻고, 서버별로 ‘자동 허용’을 켤 수 있습니다.
@@ -92,6 +93,7 @@ const answer = await addi.chat("이 문장을 요약해 줘: ...");
 const job = addi.chatStream({ system: "번역가", prompt: "Hello" }, (tok, full) => out.textContent = full);
 const img = await addi.image("a cute robot");          // {b64, mime}
 addi.copy(text); addi.toast("완료"); await addi.saveFile("결과.txt", text);
+await addi.makeDoc("# 제목\n## 1. 개요\n- 내용", "docx", "보고서");   // 마크다운 → Word(docx)·PPT(pptx)·Excel(xlsx)·PDF 저장
 await addi.download(csvText, "결과.csv", "text/csv");   // 저장 위치를 고르는 창 (<a download> 링크도 자동으로 이 창으로 저장)
 await addi.store.set("key", value); await addi.store.get("key");
 addi.onTheme(t => ...);  // CSS 변수: --addi-bg, --addi-text, --addi-accent …

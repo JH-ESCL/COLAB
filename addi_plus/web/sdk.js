@@ -8,6 +8,7 @@
  *   await addi.models();  addi.theme;  addi.onTheme(fn);
  *   addi.copy(text);  addi.toast(msg);  await addi.saveFile("이름.txt", 내용);
  *   await addi.download(내용 또는 Blob, "결과.csv", "text/csv")   // '다른 이름으로 저장' 창 (<a download>도 자동으로 이렇게 저장됨)
+ *   await addi.makeDoc(마크다운, "docx", "이름")                    // Word·PowerPoint(pptx)·Excel(xlsx)·PDF 파일로 저장
  *   await addi.store.set("key", 값);  await addi.store.get("key", 기본값);
  *   addi.imagePart(dataUrl)  → 비전 모델용 메시지 조각
  *
@@ -90,6 +91,9 @@
     copy: function (text) { return call("copy", { text: String(text) }); },
     toast: function (text) { return call("toast", { text: String(text) }); },
     saveFile: function (name, content, b64) { return call("saveFile", b64 ? { name: name, b64: content } : { name: name, content: String(content) }); },
+    makeDoc: function (markdown, format, name) {
+      return call("makeDoc", { markdown: String(markdown || ""), format: format || "docx", name: name || "" });
+    },
     store: {
       get: function (key, def) { return call("storeGet", { key: key, default: def }); },
       set: function (key, value) { return call("storeSet", { key: key, value: value }); }

@@ -943,6 +943,12 @@ window.addEventListener("message", async e => {
         if (r.cancelled) { reply({ result: null }); break; }
         toast("저장했습니다: " + r.path, 4000); reply({ result: r.path }); break;
       }
+      case "makeDoc": {
+        const r = await api("doc/build", { body: { markdown: String(p.markdown || ""), format: p.format || "docx",
+          name: p.name || "", ask: p.ask !== false } });
+        if (r.cancelled) { reply({ result: null }); break; }
+        toast("저장했습니다: " + r.path, 4000); reply({ result: r.path }); break;
+      }
       case "storeGet": reply({ result: LS.get(`app:${appId}:${p.key}`, p.default ?? null) }); break;
       case "storeSet": LS.set(`app:${appId}:${p.key}`, p.value); reply({ result: true }); break;
       default: reply({ error: "알 수 없는 요청: " + d.method });

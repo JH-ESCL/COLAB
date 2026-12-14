@@ -488,6 +488,7 @@ APP_MAKER = """당신은 ADDi+ 아티팩트 제작 도우미입니다. 사용자
   var(--addi-muted), var(--addi-accent), var(--addi-accent-soft), var(--addi-danger). (밝은/어두운 테마가 자동 적용됨)
 - 이 앱은 샌드박스 iframe에서 실행됩니다: localStorage·쿠키·alert/prompt·window.open·fetch 외부 호출은 쓰지 마세요.
   저장은 await addi.store.set(키, 값) / await addi.store.get(키, 기본값), 알림은 addi.toast(글), 파일 내려받기(CSV·JSON 내보내기 등)는 await addi.download(내용, "이름.csv", "text/csv") — 사용자가 저장 위치를 고르는 창이 뜹니다.
+  Word·PowerPoint·Excel·PDF 파일은 await addi.makeDoc(마크다운, "docx"|"pptx"|"xlsx"|"pdf", "파일 이름") — 마크다운(# 제목, ## 소제목, - 목록, 표)을 그 형식으로 바꿔 저장합니다.
 - AI가 필요한 기능(요약, 번역, 분류, 글쓰기, 이미지 설명 등)은 ADDi+ SDK의 회사 모델을 쓰세요(이미 window.addi로 들어 있음):
 {sdk}
 - 버그 없이 바로 동작해야 합니다. 빈 화면·자리표시 기능 없이 요청한 기능을 실제로 구현하세요.
@@ -988,6 +989,21 @@ def _test_png() -> bytes:
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+def save_out(core, name: str, data: bytes, ask: bool) -> dict:
+    """앱 창이면 '다른 이름으로 저장' 창, 아니면(브라우저·창 실패) 다운로드 폴더에 저장."""
+    if ask and core.save_dialog:
+        try:
+            path = core.save_dialog(name)
+        except Exception:  # noqa: BLE001 — 창을 못 띄우면 다운로드 폴더에 저장
+            path = ""
+        if path is None:
+            return {"cancelled": True}
+        if path:
+            Path(path).write_bytes(data)
+            return {"path": str(path)}
+    return {"path": str(save_download(name, data))}
+
+
 def excel_csv(name: str, data: bytes) -> bytes:
     """한글이 든 UTF-8 CSV는 엑셀에서 깨지므로 앞에 BOM을 붙인다."""
     if not name.lower().endswith((".csv", ".tsv")) or data.startswith(b"\xef\xbb\xbf"):
@@ -1277,18 +1293,20 @@ class Handler(BaseHTTPRequestHandler):
                 name, data = f.get("name") or "file", Path(f["path"]).read_bytes() if f else b""
             else:
                 name, data = b.get("name") or "파일.txt", base64.b64decode(b.get("b64") or "")
-            data = excel_csv(name, data)
-            if b.get("ask") and core.save_dialog:
-                try:
-                    path = core.save_dialog(name)
-                except Exception:  # noqa: BLE001 — 창을 못 띄우면 다운로드 폴더에 저장
-                    path = ""
-                if path is None:
-                    return self.json({"cancelled": True})
-                if path:
-                    Path(path).write_bytes(data)
-                    return self.json({"path": str(path)})
-            return self.json({"path": str(save_download(name, data))})
+            return self.json(save_out(core, name, excel_csv(name, data), bool(b.get("ask"))))
+        if head == "doc" and seg[1:] == ["build"] and method == "POST":
+            # 앱에서 마크다운 → Word·PowerPoint·Excel·PDF 파일 (addi.makeDoc)
+            b = self.body()
+            fmt = str(b.get("format") or "docx").lower().lstrip(".")
+            if fmt not in docgen.MIME:
+                raise ValueError("지원하지 않는 형식입니다: " + fmt)
+            md = str(b.get("markdown") or "")
+            if not md.strip():
+                raise ValueError("내용이 비어 있습니다.")
+            data, _ = docgen.build(fmt, md)
+            base = str(b.get("name") or "").strip() or docgen.title_of(md)
+            name = docgen.safe_name(re.sub(r"\.(docx|pptx|xlsx|pdf|md|csv)$", "", base, flags=re.I), fmt)
+            return self.json(save_out(core, name, excel_csv(name, data), b.get("ask") is not False))
         if head == "suggest" and method == "POST":
             b = self.body()
             st = core.store_for(bool(b.get("incognito")))

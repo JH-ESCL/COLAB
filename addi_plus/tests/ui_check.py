@@ -104,6 +104,30 @@ def main():
         fr.locator("#subject").filter(has_text="회의").wait_for(timeout=10000)
         pg.screenshot(path=str(OUT / "05_mail_app.png"))
 
+        # 기본 제공 보고서 도우미: 초안 → Word 저장 → 검토로 이어가기 → 표 계산
+        pg.click(".tab[data-id=report]")
+        fr = pg.frame_locator(".view.on iframe")
+        fr.locator("#src").fill("- 3분기 매출 112억, 목표 100억\n- 부산 부진 (담당자 공석)")
+        fr.locator("#go").click()
+        fr.locator("#out table").wait_for(timeout=10000)
+        fr.locator("#out .need").first.wait_for()
+        pg.screenshot(path=str(OUT / "05b_report_draft.png"))
+        saved = []
+        core.save_dialog = lambda name: (saved.append(name), str(Path(tempfile.mkdtemp()) / name))[1]
+        fr.locator("#word").click()
+        fr.locator("#status").filter(has_text="저장").wait_for(timeout=10000)
+        assert saved == ["3분기 국내 영업 결과 보고.docx"], saved
+        core.save_dialog = None
+        fr.locator("#chain [data-next=review]").click()
+        assert fr.locator("#tools button.on").inner_text().endswith("검토·피드백")
+        fr.locator("#go").click()
+        fr.locator("#out h1", has_text="검토 의견").wait_for(timeout=10000)
+        fr.locator("#status").filter(has_text="완료").wait_for(timeout=10000)
+        fr.locator("#tools button[data-t=data]").click()
+        fr.locator("#src").fill("구분\t목표\t실적\n서울\t40\t46\n부산\t30\t22")
+        fr.locator("#stats").filter(has_text="부산 73.33%").wait_for(timeout=5000)
+        pg.screenshot(path=str(OUT / "05c_report_data.png"))
+
         # HTML 앱 추가 → 탭 → 브리지 → 삭제
         pg.click("#btn-addapp")
         pg.set_input_files("#app-file", str(app_html))
