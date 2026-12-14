@@ -212,6 +212,7 @@ body.dragover #canvasWrap::after{content:"여기에 놓아서 불러오기";posi
     <h3>동영상 내보내기</h3>
     <div id="exSetup">
       <label class="f"><span>형식</span><select id="exFmt"></select></label>
+      <div class="info" id="exFmtNote" style="margin-top:-4px"></div>
       <label class="f"><span>화질 (비트레이트)</span><select id="exBps">
         <option value="2.5">보통 · 2.5 Mbps</option>
         <option value="5">좋음 · 5 Mbps</option>
@@ -973,10 +974,12 @@ function renderAll(){ renderTimeline(); renderProps(); updateEmpty(); updateUndo
    내보내기
    ========================================================= */
 let recorder = null, exportCancelled = false, exportStart = 0, lastExportUrl = null;
-const FORMATS = [
+const FORMATS = [ // 위에 있을수록 우선. MP4는 H.264 영상만 사용 (VP9-in-MP4는 재생 안 되는 플레이어가 많아 제외)
   ['video/mp4;codecs=avc1.640028,mp4a.40.2','MP4 (H.264 / AAC) — 호환성 최고','mp4'],
-  ['video/mp4;codecs=avc1,mp4a.40.2','MP4 (H.264 / AAC)','mp4'],
-  ['video/mp4','MP4','mp4'],
+  ['video/mp4;codecs=avc1.4d0028,mp4a.40.2','MP4 (H.264 / AAC) — 호환성 최고','mp4'],
+  ['video/mp4;codecs=avc1.42E01F,mp4a.40.2','MP4 (H.264 / AAC) — 호환성 최고','mp4'],
+  ['video/mp4;codecs=avc1,mp4a.40.2','MP4 (H.264 / AAC) — 호환성 최고','mp4'],
+  ['video/mp4;codecs=avc1,opus','MP4 (H.264 / Opus)','mp4'],
   ['video/webm;codecs=vp9,opus','WebM (VP9 / Opus)','webm'],
   ['video/webm;codecs=vp8,opus','WebM (VP8 / Opus)','webm'],
   ['video/webm','WebM','webm'],
@@ -988,8 +991,13 @@ function openExport(){
   const seen = new Set(); const list = ok.filter(f => { const key = f[2] + (f[0].includes('vp9') ? 9 : f[0].includes('vp8') ? 8 : ''); if(seen.has(key)) return false; seen.add(key); return true; });
   $('#exFmt').innerHTML = list.map(f => `<option value="${esc(f[0])}" data-ext="${f[2]}">${f[1]}</option>`).join('');
   $('#exStart').disabled = !list.length;
-  $('#exInfo').innerHTML = list.length ? `출력: <b>${S.project.w}×${S.project.h}</b>, ${S.project.fps}fps, 길이 <b>${fmt(total())}</b>`
-    : '이 브라우저는 동영상 녹화(MediaRecorder)를 지원하지 않습니다. 최신 Chrome / Edge / Firefox를 사용하세요.';
+  const hasMp4 = list.some(f => f[2] === 'mp4');
+  $('#exInfo').innerHTML = !list.length ? '이 브라우저는 동영상 녹화(MediaRecorder)를 지원하지 않습니다. 최신 Chrome / Edge 를 사용하세요.'
+    : `출력: <b>${S.project.w}×${S.project.h}</b>, ${S.project.fps}fps, 길이 <b>${fmt(total())}</b>`
+      + (hasMp4 ? '' : '<br><b style="color:#ffb84f">이 브라우저는 MP4 저장을 지원하지 않습니다.</b> MP4가 필요하면 최신 Chrome · Edge (126 이상) 또는 Safari 에서 이 파일을 열어 주세요.');
+  $('#exFmt').onchange = () => { const v = $('#exFmt').value; $('#exFmtNote').textContent =
+    v.includes('opus') && v.startsWith('video/mp4') ? '※ 소리가 Opus 코덱입니다. 일부 구형 플레이어(QuickTime 등)에서는 소리가 안 날 수 있어요.' : ''; };
+  $('#exFmt').onchange();
   $('#exSetup').hidden = false; $('#exRun').hidden = true; $('#exDone').hidden = true; $('#modal').classList.remove('hidden');
 }
 async function startExport(){
