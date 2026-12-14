@@ -114,7 +114,15 @@ header .tools{display:flex;gap:6px;align-items:center}
 .lane.dropok{background:rgba(79,140,255,.08)}
 
 /* modal */
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:100}
+#modal,#verModal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:100}
+#verModal.hidden{display:none}
+#verBtn{font-size:11px;padding:1px 7px;margin-left:6px;color:var(--muted);border-radius:10px;vertical-align:1px}
+#verList{max-height:60vh;overflow:auto;margin:0 -4px;padding:0 4px}
+.ver{border-top:1px solid var(--line);padding:10px 0}
+.ver:first-child{border-top:0;padding-top:0}
+.ver h4{margin:0 0 6px;display:flex;gap:8px;align-items:baseline}
+.ver h4 small{color:var(--muted);font-weight:400}
+.ver ul{margin:0;padding-left:18px;color:#c3c8d3;font-size:12.5px;line-height:1.6}
 #modal.hidden{display:none}
 .mbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 20px;width:min(480px,92vw)}
 .mbox h3{margin:0 0 14px}
@@ -139,7 +147,7 @@ body.dragover #canvasWrap::after{content:"여기에 놓아서 불러오기";posi
 <body>
 <div id="app">
   <header>
-    <div class="brand">🎬 <b>웹 동영상 편집기</b></div>
+    <div class="brand">🎬 <b>웹 동영상 편집기</b><button id="verBtn" title="버전 기록 보기"></button></div>
     <div class="tools">
       <button id="bImport">📂 불러오기</button>
       <button id="bText" title="텍스트 추가 (T)">🅃 텍스트</button>
@@ -237,6 +245,13 @@ body.dragover #canvasWrap::after{content:"여기에 놓아서 불러오기";posi
     </div>
   </div>
 </div>
+<div id="verModal" class="hidden">
+  <div class="mbox" style="width:min(560px,92vw)">
+    <h3>버전 기록</h3>
+    <div id="verList"></div>
+    <div class="mfoot"><button id="verClose">닫기</button></div>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -248,6 +263,31 @@ If you want to offset all timestamps of a track such that the first one is zero,
 </script>
 <script>
 'use strict';
+/* =========================================================
+   버전 기록 (새 버전을 낼 때 맨 위에 추가하고 CHANGELOG.md 도 같이 고칠 것)
+   ========================================================= */
+const VERSIONS = [
+  { v:'1.2.0', date:'2026-12-14', notes:[
+    '화면 왼쪽 위에 버전 표시, 누르면 버전 기록을 볼 수 있음' ] },
+  { v:'1.1.1', date:'2026-12-14', notes:[
+    '움직이는 영상을 내보낼 때 프레임이 겹치거나 빠지던 문제 수정 (원본 프레임을 하나씩 정확히 담음)',
+    '내보낸 영상의 소리·화면 어긋남을 최대 85ms → 약 20ms 이내로 줄임',
+    '같은 영상 안에서 자른 컷이 넘어갈 때 2~3프레임 멈추던 문제 수정',
+    '사진 → 영상으로 넘어갈 때 사진이 조금 짧아지던 문제 수정' ] },
+  { v:'1.1.0', date:'2026-12-14', notes:[
+    'MP4를 브라우저 녹화 기능 없이 직접 만드는 방식(WebCodecs) 추가 — 내보내기 형식의 "권장" 항목',
+    '해상도·FPS에 맞는 H.264 설정을 자동으로 고름',
+    '내보내기에 실패하면 원인을 화면에 표시' ] },
+  { v:'1.0.1', date:'2026-12-14', notes:[
+    'MP4로 저장할 때 항상 H.264 영상으로 저장 (일부 플레이어에서 재생 안 되던 VP9-MP4 제외)',
+    'MP4를 지원하지 않는 브라우저에서는 안내 문구 표시' ] },
+  { v:'1.0.0', date:'2026-12-14', notes:[
+    '첫 버전: 영상·사진·음악 불러오기, 타임라인 편집(자르기·분할·순서 변경·복제·삭제·실행 취소)',
+    '클립별 속도(0.25~4배)·볼륨·페이드·색 보정 필터·확대/이동/회전',
+    '텍스트(자막)·배경음악, MP4/WebM 내보내기, 현재 프레임 PNG 저장' ] },
+];
+const APP_VERSION = VERSIONS[0].v;
+
 /* =========================================================
    유틸
    ========================================================= */
@@ -1278,6 +1318,16 @@ window.addEventListener('dragleave', e => { if(isFileDrag(e) && --dragDepth <= 0
 window.addEventListener('dragover', e => { if(isFileDrag(e)) e.preventDefault(); });
 window.addEventListener('drop', e => { if(!isFileDrag(e)) return; e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover'); importFiles(e.dataTransfer.files); });
 window.addEventListener('beforeunload', e => { if(S.clips.length){ e.preventDefault(); e.returnValue = ''; } });
+
+/* 버전 기록 창 */
+$('#verBtn').textContent = 'v' + APP_VERSION;
+$('#verBtn').addEventListener('click', () => {
+  $('#verList').innerHTML = VERSIONS.map((r, i) => `<div class="ver"><h4>v${r.v}<small>${r.date}${i === 0 ? ' · 현재 버전' : ''}</small></h4>
+    <ul>${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>`).join('');
+  $('#verModal').classList.remove('hidden');
+});
+$('#verClose').addEventListener('click', () => $('#verModal').classList.add('hidden'));
+$('#verModal').addEventListener('click', e => { if(e.target.id === 'verModal') $('#verModal').classList.add('hidden'); });
 
 /* 시작 */
 renderLib(); fitCanvas(); renderAll(); requestAnimationFrame(loop);
