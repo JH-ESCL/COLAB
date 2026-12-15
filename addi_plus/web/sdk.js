@@ -45,7 +45,7 @@
     return p;
   }
   var VARS = {
-    light: { bg: "#f7f7f5", surface: "#ffffff", subtle: "#f0efec", border: "#e3e1dc", text: "#1f1e1c", muted: "#6b6861", accent: "#5b4cf0", "accent-soft": "#ecebfe", danger: "#d64545" },
+    light: { bg: "#ffffff", surface: "#ffffff", subtle: "#f0efec", border: "#e3e1dc", text: "#1f1e1c", muted: "#6b6861", accent: "#5b4cf0", "accent-soft": "#ecebfe", danger: "#d64545" },
     dark: { bg: "#1c1c1e", surface: "#242426", subtle: "#2c2c2f", border: "#343437", text: "#ececec", muted: "#a3a3a8", accent: "#8b80ff", "accent-soft": "#2f2c4d", danger: "#ff6b6b" }
   };
   function applyTheme(t) {

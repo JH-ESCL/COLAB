@@ -1,5 +1,5 @@
 :root {
-  --bg: #f7f7f5; --surface: #ffffff; --subtle: #f0efec; --rail: #efeeea; --border: #e3e1dc; --border-strong: #cfccc5;
+  --bg: #ffffff; --surface: #ffffff; --subtle: #f0efec; --rail: #ffffff; --border: #e2e0db; --border-strong: #cfccc5;
   --text: #1f1e1c; --muted: #6b6861; --faint: #9a968e; --accent: #5b4cf0; --accent-hover: #4c3ee0;
   --accent-soft: #ecebfe; --user-bubble: #efeee9; --code-bg: #f6f5f2; --danger: #d64545; --ok: #2f9e5b; --warn: #c98a12;
   --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.06);
