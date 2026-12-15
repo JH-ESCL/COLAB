@@ -137,7 +137,15 @@ const r = await addi.docs.ask("출장비 한도는?", {}, (tok, full) => out.tex
   - 누가 보고 누가 올릴지는 그 폴더의 파일 서버 권한으로 관리합니다.
 
 ## 실행
-- `ADDiPlus.exe`: 앱 창으로 실행합니다(Edge WebView2). 창을 띄울 수 없으면 브라우저로 엽니다.
+- `ADDiPlus.exe`: 앱 창으로 실행합니다(Edge WebView2). 창을 띄울 수 없으면 **Edge(없으면 Chrome)의 앱 창**으로 엽니다. 기본 브라우저(IE일 수 있음)는 둘 다 없을 때만 씁니다.
+- WebView2가 설치되지 않은 PC(폐쇄망 등): 관리자 권한 없이도 앱 창을 쓰려면 Microsoft에서 받은 **WebView2 Fixed Version 런타임**(.cab)을 풀어 `ADDiPlus.exe` 옆 `WebView2` 폴더에 둡니다.
+  ```
+  ADDiPlus.exe
+  WebView2\
+    Microsoft.WebView2.FixedVersionRuntime.<버전>.x64\   ← 이 폴더 안에 msedgewebview2.exe
+  ```
+  공유 폴더 등 다른 곳에 둘 때는 환경 변수 `ADDI_WEBVIEW2`에 그 경로를 넣습니다. 이 런타임은 자동 업데이트되지 않으므로 주기적으로 새 버전으로 바꿔 줍니다.
+  어떤 방식으로 열렸는지는 `%LOCALAPPDATA%\ADDi+\logs\startup.log`에서 볼 수 있습니다.
 - `ADDiPlus.exe --run-python script.py`: PC에 파이썬이 없어도 ADDi+에 들어 있는 파이썬으로 실행합니다.
 - 개발할 때: `pip install -r requirements.txt` 후 `python main.py`
 - 테스트:

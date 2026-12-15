@@ -79,5 +79,98 @@ class TestWindow(unittest.TestCase):
         self.assertIn("흰 창", self.log(core))
 
 
+class TestNoWebView2(unittest.TestCase):
+    """WebView2가 없는 PC: exe 옆 Fixed Version 폴더, Edge/Chrome 앱 창 대체."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="addi_wv2_"))
+        self.old_env = {k: os.environ.get(k) for k in ("ADDI_WEBVIEW2", "ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")}
+        self.old_exe_dir = main._exe_dir
+        main._exe_dir = lambda: self.tmp / "app"
+        (self.tmp / "app").mkdir()
+        os.environ.pop("ADDI_WEBVIEW2", None)
+
+    def tearDown(self):
+        main._exe_dir = self.old_exe_dir
+        for k, v in self.old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def touch(self, p: Path):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"")
+        return p
+
+    def test_no_bundled_runtime(self):
+        self.assertEqual(main._bundled_webview2_folder(), "")
+
+    def test_webview2_folder_next_to_exe(self):
+        self.touch(self.tmp / "app" / "WebView2" / "msedgewebview2.exe")
+        self.assertEqual(main._bundled_webview2_folder(), str(self.tmp / "app" / "WebView2"))
+
+    def test_fixed_version_cab_layout(self):     # cab을 그대로 풀면 버전 이름 폴더가 하나 더 생김
+        d = self.tmp / "app" / "WebView2" / "Microsoft.WebView2.FixedVersionRuntime.131.0.2903.112.x64"
+        self.touch(d / "msedgewebview2.exe")
+        self.assertEqual(main._bundled_webview2_folder(), str(d))
+        d2 = self.tmp / "app" / "Microsoft.WebView2.FixedVersionRuntime.131.0.2903.112.x64"
+        self.touch(d2 / "msedgewebview2.exe")
+        self.assertIn("FixedVersionRuntime", main._bundled_webview2_folder())
+
+    def test_env_override(self):
+        d = self.tmp / "share" / "wv2"
+        self.touch(d / "msedgewebview2.exe")
+        os.environ["ADDI_WEBVIEW2"] = str(d)
+        self.assertEqual(main._bundled_webview2_folder(), str(d))
+
+    def set_bases(self):
+        for k, sub in (("ProgramFiles(x86)", "pf86"), ("ProgramFiles", "pf"), ("LOCALAPPDATA", "local")):
+            os.environ[k] = str(self.tmp / sub)
+
+    def test_prefers_edge_then_chrome(self):
+        self.set_bases()
+        if os.name != "nt":       # 윈도우에서는 App Paths 레지스트리로 실제 Edge가 잡힐 수 있음
+            self.assertEqual(main.find_app_browser(), ("", ""))
+        chrome = self.touch(self.tmp / "local" / "Google" / "Chrome" / "Application" / "chrome.exe")
+        self.assertEqual(main.find_app_browser(), ("Chrome", str(chrome)))
+        edge = self.touch(self.tmp / "pf86" / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+        self.assertEqual(main.find_app_browser(), ("Edge", str(edge)))
+
+    def test_open_browser_uses_app_window(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        calls = []
+        import subprocess
+        old_popen, old_name, old_find = subprocess.Popen, main.os.name, main.find_app_browser
+        subprocess.Popen = lambda args, **k: calls.append(args)
+        main.find_app_browser = lambda: ("Edge", "C:/Edge/msedge.exe")
+        opened = []
+        old_wb = main.webbrowser.open
+        main.webbrowser.open = lambda u: opened.append(u)
+        try:
+            main.os.name = "nt"
+            self.assertEqual(main.open_browser(home, "http://127.0.0.1:1/"), "Edge")
+        finally:
+            main.os.name = old_name
+            subprocess.Popen, main.find_app_browser, main.webbrowser.open = old_popen, old_find, old_wb
+        self.assertEqual(opened, [])        # 기본 브라우저(IE일 수 있음)는 열지 않음
+        self.assertEqual(calls[0][0], "C:/Edge/msedge.exe")
+        self.assertIn("--app=http://127.0.0.1:1/", calls[0])
+
+    def test_default_browser_only_as_last_resort(self):
+        home = self.tmp / "home2"
+        home.mkdir()
+        opened = []
+        old_wb, old_find = main.webbrowser.open, main.find_app_browser
+        main.webbrowser.open = lambda u: opened.append(u)
+        main.find_app_browser = lambda: ("", "")
+        try:
+            self.assertEqual(main.open_browser(home, "http://x/"), "default")
+        finally:
+            main.webbrowser.open, main.find_app_browser = old_wb, old_find
+        self.assertEqual(opened, ["http://x/"])
+
+
 if __name__ == "__main__":
     unittest.main()

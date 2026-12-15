@@ -1,7 +1,9 @@
 """ADDi+ 실행 진입점.
 
-  ADDi+.exe                 앱 창(Edge WebView2)으로 실행. 창을 못 띄우면 기본 브라우저로 연다.
-  ADDi+.exe --browser       브라우저로 열기
+  ADDi+.exe                 앱 창(Edge WebView2)으로 실행. 창을 못 띄우면 Edge(없으면 Chrome)의 앱 창으로,
+                            둘 다 없을 때만 기본 브라우저로 연다. (기본 브라우저가 IE인 PC에서 IE로 가지 않도록)
+                            WebView2가 설치되지 않은 PC는 exe 옆에 'WebView2' 폴더(Fixed Version 런타임)를 두면 그것을 쓴다.
+  ADDi+.exe --browser       브라우저(Edge/Chrome 앱 창)로 열기
   ADDi+.exe --serve-only    서버만 실행(테스트용). --port N 으로 포트 지정
   ADDi+.exe --smoke-test    서버를 띄워 화면·API가 응답하는지 확인 후 종료(CI용)
   ADDi+.exe --run-python 파일.py [인자...]
@@ -191,6 +193,93 @@ def _webview2_folder() -> str:
     return ""
 
 
+def _exe_dir() -> Path:
+    return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+
+
+def _bundled_webview2_folder() -> str:
+    """설치 없이 쓰는 WebView2 Fixed Version 런타임 폴더를 찾는다.
+
+    찾는 곳(앞에서부터): 환경 변수 ADDI_WEBVIEW2, exe 옆 'WebView2' 폴더, exe 옆
+    'Microsoft.WebView2.FixedVersionRuntime.*' 폴더. 폴더 바로 아래나 한 단계 아래에 msedgewebview2.exe가 있으면 된다.
+    """
+    cands: list[Path] = []
+    env = os.environ.get("ADDI_WEBVIEW2", "").strip().strip('"')
+    if env:
+        cands.append(Path(env))
+    d = _exe_dir()
+    cands.append(d / "WebView2")
+    cands += sorted(d.glob("Microsoft.WebView2.FixedVersionRuntime.*"), reverse=True)
+    for c in cands:
+        if (c / "msedgewebview2.exe").is_file():
+            return str(c)
+        if c.is_dir():
+            subs = sorted((x for x in c.iterdir() if (x / "msedgewebview2.exe").is_file()), reverse=True)
+            if subs:
+                return str(subs[0])
+    return ""
+
+
+# ---------------------------------------------------------------- WebView2가 없을 때: Edge/Chrome 앱 창
+_APP_BROWSERS = (
+    ("Edge", "msedge.exe", ("Microsoft", "Edge", "Application")),
+    ("Chrome", "chrome.exe", ("Google", "Chrome", "Application")),
+)
+
+
+def _app_paths_lookup(exe: str) -> str:
+    """레지스트리 App Paths에 등록된 실행 파일 경로."""
+    try:
+        import winreg
+    except ImportError:
+        return ""
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as k:
+                v = str(winreg.QueryValueEx(k, "")[0]).strip('"')
+                if v and Path(v).is_file():
+                    return v
+        except OSError:
+            continue
+    return ""
+
+
+def find_app_browser() -> tuple[str, str]:
+    """앱 창(--app)을 열 수 있는 브라우저. (이름, exe 경로), 없으면 ("", "")."""
+    bases = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+    for name, exe, subs in _APP_BROWSERS:
+        for base in bases:
+            if not base:
+                continue
+            p = Path(base).joinpath(*subs, exe)
+            if p.is_file():
+                return name, str(p)
+        found = _app_paths_lookup(exe)
+        if found:
+            return name, found
+    return "", ""
+
+
+def open_browser(home: Path, url: str) -> str:
+    """Edge/Chrome 앱 창(주소창 없는 창)으로 연다. 둘 다 없으면 기본 브라우저. 연 것의 이름을 돌려준다."""
+    name, exe = find_app_browser() if os.name == "nt" else ("", "")
+    if exe:
+        import subprocess
+        prof = home / "appwindow"      # 별도 프로필: 이미 열린 Edge 창에 탭으로 붙지 않고 독립된 앱 창으로 뜬다
+        args = [exe, f"--app={url}", f"--user-data-dir={prof}", "--window-size=1320,860",
+                "--no-first-run", "--no-default-browser-check"]
+        try:
+            subprocess.Popen(args, close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+            startup_log(home, f"{name} 앱 창으로 엽니다: {exe}")
+            return name
+        except OSError as e:
+            startup_log(home, f"{name} 앱 창 실패 → 기본 브라우저: {e}")
+    else:
+        startup_log(home, "Edge·Chrome을 찾지 못해 기본 브라우저로 엽니다")
+    webbrowser.open(url)
+    return "default"
+
+
 def ask_save_path(webview, win, name: str):
     """'다른 이름으로 저장' 창. 고른 경로, 취소면 None."""
     safe = "".join("_" if c in '\\/:*?"<>|' else c for c in Path(name).name).strip(" .") or "파일"
@@ -234,6 +323,9 @@ def open_window(core, url: str, version: str) -> str:
             if not _webview2_registered():
                 folder = _webview2_folder()
                 startup_log(home, f"WebView2 레지스트리 없음 → 설치 폴더 {folder or '(없음)'}")
+                if not folder:
+                    folder = _bundled_webview2_folder()
+                    startup_log(home, f"exe 옆 WebView2 폴더(Fixed Version) {folder or '(없음)'}")
                 if folder:
                     webview.settings["WEBVIEW2_RUNTIME_PATH"] = folder
             import webview.platforms.winforms as wf   # 여기서 화면 엔진이 정해진다
@@ -353,7 +445,7 @@ def main() -> int:
         url += "#tab=" + "".join(c for c in a.tab if c.isalnum() or c in "-_")
     if not a.browser and open_window(core, url, VERSION) == "closed":
         return 0
-    webbrowser.open(url)
+    open_browser(core.home, url)
     print(f"ADDi+ {VERSION} — {url}")
     # 브라우저 모드: 화면이 2분 넘게 신호를 보내지 않으면(탭을 닫으면) 스스로 종료
     t0 = time.time()
