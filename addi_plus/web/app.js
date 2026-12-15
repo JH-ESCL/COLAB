@@ -1543,7 +1543,7 @@ function renderWindowNote() {
   const box = $("#win-note");
   if (box) box.hidden = !why;
   if (!why) return;
-  if (S.window_note !== "browser_saved") toast(why + " 브라우저 탭을 닫으면 ADDi+도 종료됩니다.", 8000);
+  if (S.window_note !== "browser_saved") toast(why + " 이 창(탭)을 닫으면 ADDi+도 종료됩니다.", 8000);
   if (box) $("#win-note-txt").textContent = why;
 }
 $("#win-retry").onclick = async () => {
