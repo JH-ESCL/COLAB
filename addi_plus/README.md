@@ -75,6 +75,7 @@
   저장 위치를 고르면 진행률·남은 시간을 보여 주고, 끝나면 파일·폴더를 바로 엽니다. 도중에 취소할 수 있습니다.
 - 작업 중인 프로젝트는 자동 저장되어 다음에 열어도 그대로입니다.
 - 다른 HTML 앱에서도 `addi.video.*`로 같은 엔진을 쓸 수 있습니다(아래 ‘HTML 앱 만들기’).
+- 자세한 사용법: [동영상 편집 가이드](docs/동영상_편집_가이드.md)
 
 ## MCP·플러그인 (설정 → MCP·플러그인)
 - **MCP 서버**를 붙이면 대화·코딩 탭의 AI가 그 도구를 씁니다. 도구를 쓰기 전에 허용 여부를 묻고, 서버별로 ‘자동 허용’을 켤 수 있습니다.
@@ -169,4 +170,6 @@ const st = await addi.video.job(job.id);                              // {state:
   - 가이드북 캡처: `python tests/guide_shots.py . docs/guide` (빨간 테두리·번호가 들어간 화면 38장)
   - 만든 파일 모습: `python tests/guide_doc_files.py docs/guide` (LibreOffice 필요, g35e)
   - 문서 내보내기 가이드: [docs/문서_내보내기_가이드.md](docs/문서_내보내기_가이드.md)
+  - 동영상 편집 화면 캡처: `python tests/guide_video_shots.py . docs/guide` (g36*), 가이드: [docs/동영상_편집_가이드.md](docs/동영상_편집_가이드.md)
+  - 가이드북 PDF: `python tests/guidebook_pdf.py 가이드북.pdf` (README + 문서 내보내기 + 동영상 편집)
 - 데이터 위치: `%LOCALAPPDATA%\ADDi+`
