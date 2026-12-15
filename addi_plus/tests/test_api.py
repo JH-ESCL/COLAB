@@ -86,6 +86,8 @@ class TestUnits(unittest.TestCase):
         ids = [t["id"] for t in a.tabs()]
         self.assertEqual(ids[:2], ["chat", "code"])
         self.assertIn("mail", ids)  # 기본 제공 메일 앱
+        self.assertIn("eqconv", ids)  # 수식 변환기
+        self.assertIn("paperhelper", ids)  # 논문 읽기 도우미
         a.remove("mail")
         self.assertNotIn("mail", [t["id"] for t in Apps(home).tabs()])  # 지운 기본 앱은 다시 안 깔림
         m = a.add("계산기", "<html><body>x</body></html>", "🧮")
