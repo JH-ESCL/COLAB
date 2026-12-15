@@ -1,0 +1,84 @@
+name: ADDi+ test without WebView2
+
+# WebView2를 숨긴 Windows에서 ADDi+ exe가 (1) IE가 아닌 Edge 앱 창으로 열리는지,
+# (2) exe 옆 WebView2 폴더(Fixed Version 방식)를 두면 앱 창으로 열리는지 확인한다.
+on:
+  push:
+    branches: ["claude/project-thread-8gnv0q"]
+    paths: [".github/workflows/test-addi-no-webview2.yml"]
+  workflow_dispatch:
+
+jobs:
+  no-webview2:
+    runs-on: windows-latest
+    steps:
+      - name: Download latest ADDiPlus.exe (main build)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force app, out | Out-Null
+          gh release download addi-plus-latest -R $env:GITHUB_REPOSITORY -p ADDiPlus.exe -D app
+          gh release view addi-plus-latest -R $env:GITHUB_REPOSITORY --json assets --jq '.assets[] | .name + " " + .updatedAt'
+          python -m pip install --quiet pillow
+
+      - name: Hide WebView2 (registry + install folder)
+        shell: pwsh
+        run: |
+          $key = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          foreach ($k in @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$key",
+                           "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$key",
+                           "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$key")) {
+            if (Test-Path $k) { Write-Output "remove $k"; Remove-Item $k -Recurse -Force }
+          }
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+          $wv = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView"
+          if (Test-Path $wv) { Rename-Item $wv "EdgeWebView_hidden"; Write-Output "renamed $wv" }
+          Write-Output "WebView2 folder exists now: $(Test-Path $wv)"
+          Write-Output "Edge: $(Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")"
+
+      - name: "Case 1: no WebView2 -> expect Edge app window (not IE)"
+        shell: pwsh
+        run: |
+          $env:ADDI_HOME = "$env:RUNNER_TEMP\home1"
+          Start-Process -FilePath app\ADDiPlus.exe
+          Start-Sleep -Seconds 40
+          python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'out\case1_no_webview2.png')"
+          Write-Output "--- startup.log"; Get-Content "$env:ADDI_HOME\logs\startup.log" | Tee-Object out\case1_startup.log
+          Write-Output "--- windows"
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" } | Tee-Object out\case1_windows.txt
+          Write-Output "--- msedge --app processes"
+          $app = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -match '--app=' }
+          $app | Select-Object -First 1 -ExpandProperty CommandLine
+          $ie = Get-Process iexplore -ErrorAction SilentlyContinue
+          Write-Output "IE running: $([bool]$ie)"
+          Get-Process ADDiPlus, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = Get-Content "$env:ADDI_HOME\logs\startup.log" -Raw
+          if ($log -notmatch "Edge 앱 창으로 엽니다") { throw "Edge app window was not used" }
+          if (-not $app) { throw "no msedge --app process" }
+          if ($ie) { throw "IE was opened" }
+
+      - name: "Case 2: WebView2 folder next to exe (Fixed Version layout) -> expect app window"
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 3
+          $src = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView_hidden\Application" -Directory |
+                 Where-Object { Test-Path "$($_.FullName)\msedgewebview2.exe" } | Sort-Object Name | Select-Object -Last 1
+          Write-Output "runtime: $($src.FullName)"
+          Copy-Item $src.FullName "app\WebView2\$($src.Name)" -Recurse
+          $env:ADDI_HOME = "$env:RUNNER_TEMP\home2"
+          Start-Process -FilePath app\ADDiPlus.exe
+          Start-Sleep -Seconds 40
+          python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'out\case2_webview2_folder.png')"
+          Write-Output "--- startup.log"; Get-Content "$env:ADDI_HOME\logs\startup.log" | Tee-Object out\case2_startup.log
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" } | Tee-Object out\case2_windows.txt
+          Get-Process ADDiPlus, msedge, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = Get-Content "$env:ADDI_HOME\logs\startup.log" -Raw
+          if ($log -notmatch "화면 엔진: edgechromium") { throw "bundled WebView2 folder was not used" }
+          if ($log -notmatch "화면 정상 표시") { throw "app window did not render" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: no-webview2-check
+          path: out
