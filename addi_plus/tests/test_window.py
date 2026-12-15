@@ -130,8 +130,10 @@ class TestNoWebView2(unittest.TestCase):
 
     def test_prefers_edge_then_chrome(self):
         self.set_bases()
-        if os.name != "nt":       # 윈도우에서는 App Paths 레지스트리로 실제 Edge가 잡힐 수 있음
-            self.assertEqual(main.find_app_browser(), ("", ""))
+        old_lookup = main._app_paths_lookup      # 실제 PC(CI 포함)의 App Paths 레지스트리는 보지 않음
+        main._app_paths_lookup = lambda exe: ""
+        self.addCleanup(setattr, main, "_app_paths_lookup", old_lookup)
+        self.assertEqual(main.find_app_browser(), ("", ""))
         chrome = self.touch(self.tmp / "local" / "Google" / "Chrome" / "Application" / "chrome.exe")
         self.assertEqual(main.find_app_browser(), ("Chrome", str(chrome)))
         edge = self.touch(self.tmp / "pf86" / "Microsoft" / "Edge" / "Application" / "msedge.exe")
