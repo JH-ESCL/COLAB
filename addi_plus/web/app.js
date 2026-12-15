@@ -865,6 +865,26 @@ $("#app-save").onclick = async () => {
 const bridgeStreams = new Map();
 const DOCS_APP = "docsearch", DOCS_ADMIN = ["add", "remove", "pick", "scan", "stop", "settings", "open"];
 const VIDEO_APP = "videoedit", VIDEO_ADMIN = ["add", "remove", "open"];
+/* 다른 앱이 문서 검색 색인(등록 폴더의 문서 내용)을 읽을 때는 앱마다 한 번 허락을 받는다 */
+const DOCS_READ = ["search", "ask", "chunk"];
+function docsAllowed(appId, frame) {
+  if (appId === DOCS_APP || LS.get("docs_ok:" + appId, false)) return;
+  const t = (S.tabs || []).find(x => x.id === appId);
+  const name = t ? t.name : (frame.title || "이 앱");
+  if (!confirm(`‘${name}’이(가) 문서 검색에 등록한 폴더의 문서 내용을 읽으려고 합니다.\n믿을 수 있는 앱일 때만 허락하세요. 허락할까요?`))
+    throw new Error("문서 검색 접근을 허락받지 못했습니다.");
+  LS.set("docs_ok:" + appId, true);
+}
+/* 동영상 편집 앱이 아니면 원본 파일의 전체 경로(사용자 이름·폴더 이름)를 알려 주지 않는다 */
+function hidePaths(x) {
+  if (Array.isArray(x)) return x.map(hidePaths);
+  if (x && typeof x === "object") {
+    const o = {};
+    for (const [k, v] of Object.entries(x)) if (k !== "path") o[k] = hidePaths(v);
+    return o;
+  }
+  return x;
+}
 function frameOf(win) { return $$(".app-frame").find(f => f.contentWindow === win); }
 function postTheme(frame) {
   try { frame.contentWindow.postMessage({ __addi: 1, type: "theme", theme: currentTheme() }, "*"); } catch { /* 아직 로드 전 */ }
@@ -918,6 +938,7 @@ window.addEventListener("message", async e => {
       case "docs": {        // addi.docs.*: 문서 검색(등록한 폴더 색인). 폴더 관리는 '문서 검색' 앱에서만
         const op = String(p.op || "");
         if (DOCS_ADMIN.includes(op) && appId !== DOCS_APP) throw new Error("문서 폴더 관리는 ‘문서 검색’ 앱에서만 할 수 있습니다.");
+        if (DOCS_READ.includes(op)) docsAllowed(appId, frame);
         if (op === "ask") {
           const sid = appId + ":" + d.id; let text = "", err = "", sources = [], done = null;
           const ctrl = new AbortController(); bridgeStreams.set(d.id, { sid, ctrl });
@@ -948,12 +969,13 @@ window.addEventListener("message", async e => {
         if (VIDEO_ADMIN.includes(op) && appId !== VIDEO_APP) throw new Error("이 기능은 ‘동영상 편집’ 앱에서만 쓸 수 있습니다.");
         const routes = { status: ["video/status"], pick: ["video/pick", {}], add: ["video/add", { paths: p.paths }],
           remove: ["video/remove", { id: p.id }], upload: ["video/upload", p.upload || {}], proxy: ["video/proxy", { id: p.id }],
-          render: ["video/render", { project: p.project, overlays: p.overlays, name: p.name, ask: p.ask !== false }],
+          render: ["video/render", { project: p.project, overlays: p.overlays, name: p.name, ask: true }],
           job: ["video/job?id=" + encodeURIComponent(p.id || "")], cancel: ["video/cancel", { id: p.id }],
           open: ["video/open", { path: p.path, folder: !!p.folder }] };
         const rt = routes[op];
         if (!rt) throw new Error("알 수 없는 동영상 요청: " + op);
-        reply({ result: await api(rt[0], rt[1] ? { body: rt[1] } : {}) });
+        const vr = await api(rt[0], rt[1] ? { body: rt[1] } : {});
+        reply({ result: appId === VIDEO_APP ? vr : hidePaths(vr) });
         break;
       }
       case "tools": { const r = await api("bridge/tools"); reply({ result: r.tools }); break; }
@@ -982,7 +1004,8 @@ window.addEventListener("message", async e => {
       case "saveFile": {
         let b64 = p.b64;
         if (!b64) b64 = btoa(unescape(encodeURIComponent(String(p.content ?? ""))));
-        const r = await api("save", { body: { name: String(p.name || "파일.txt"), b64, ask: p.ask !== false } });
+        // 앱이 저장할 때는 언제나 저장 위치를 묻는다(앱이 몰래 다운로드 폴더에 파일을 두지 못하게)
+        const r = await api("save", { body: { name: String(p.name || "파일.txt"), b64, ask: true } });
         if (r.cancelled) { reply({ result: null }); break; }
         toast("저장했습니다: " + r.path, 4000); reply({ result: r.path }); break;
       }
@@ -1019,7 +1042,9 @@ async function artSDK() {
 function artDoc(src, sdk) {
   let html = src.trim();
   if (/^<svg/i.test(html)) html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#fff}body{display:grid;place-items:center}svg{max-width:100%;max-height:100vh;height:auto}</style></head><body>${html}</body></html>`;
-  const tag = sdk ? `<script>${sdk.replace(/<\/script/gi, "<\\/script")}</script>` : "";
+  // 아티팩트가 fetch·XHR 등으로 바깥 서버에 데이터를 보내지 못하게(LLM·문서 검색은 ADDi+가 대신 부름)
+  const csp = `<meta http-equiv="Content-Security-Policy" content="connect-src blob: data:; form-action 'none'">`;
+  const tag = csp + (sdk ? `<script>${sdk.replace(/<\/script/gi, "<\\/script")}</script>` : "");
   const m = /<head[^>]*>/i.exec(html);
   return m ? html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length) : tag + html;
 }

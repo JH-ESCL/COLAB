@@ -58,7 +58,7 @@ jobs:
           path: folder_notebook/dist/FolderNotebook.exe
 
       - name: Publish to release "folder-notebook-latest" (login-free download)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

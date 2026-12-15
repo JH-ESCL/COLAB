@@ -65,7 +65,7 @@ def main():
         b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
         pg = b.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
         pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url)
+        pg.goto(core.launch_url(url))
         pg.wait_for_selector("#conn-dot.ok", timeout=10000)
         pg.click(".tab[data-id=videoedit]")
         fr = pg.frame_locator("iframe.app-frame").first

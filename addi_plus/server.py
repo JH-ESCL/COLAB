@@ -65,6 +65,10 @@ class Core:
         self.mem = Store(self.home, memory=True, fallback=self.store)   # 시크릿 대화: 디스크에 남지 않음
         self.apps = Apps(self.home)
         self.token = secrets.token_urlsafe(24)
+        # 첫 화면(토큰이 든 HTML)은 실행할 때 만든 1회용 코드나, 그 코드로 받은 쿠키가 있어야 열린다.
+        # 같은 PC의 다른 프로그램·다른 사용자가 127.0.0.1:포트를 열어 토큰을 얻지 못하게 한다.
+        self.session = secrets.token_urlsafe(24)
+        self.launch_codes: set[str] = set()
         self.models: list[dict] = []
         self.kind = ""
         self.conn_error = ""
@@ -85,6 +89,21 @@ class Core:
         self.mcp = mcp.Manager(self.home, self.py_env.get("path_add", ""))
         self.plugins = Plugins(self.home, self.apps, self.mcp)
         self.chat_always: list[str] = []
+
+    def launch_url(self, base: str) -> str:
+        """앱 창·브라우저로 열 주소: 한 번만 쓸 수 있는 코드를 붙인다."""
+        code = secrets.token_urlsafe(18)
+        with self.lock:
+            self.launch_codes.add(code)
+        return base.split("?")[0].split("#")[0] + "?c=" + code
+
+    def use_launch_code(self, code: str) -> bool:
+        with self.lock:
+            for c in list(self.launch_codes):
+                if code and secrets.compare_digest(c, code):
+                    self.launch_codes.discard(c)
+                    return True
+        return False
 
     def extra_instructions(self) -> str:
         return "\n".join(x for x in (self.plugins.instructions(), self.mcp.instructions()) if x)
@@ -132,7 +151,10 @@ class Core:
         host = u.hostname or ""
         if not host:
             return None
-        tries = [f"http://{host}", f"https://{host}"] + [f"http://{host}:{p}" for p in (8000, 11434, 8080, 4000, 5000)]
+        # https를 먼저 시도하고, 사용자가 https 주소를 적었으면 API 키를 평문(http)으로 보내지 않는다
+        tries = [f"https://{host}"]
+        if u.scheme != "https":
+            tries += [f"http://{host}"] + [f"http://{host}:{p}" for p in (8000, 11434, 8080, 4000, 5000)]
         for cand in tries:
             if cand.rstrip("/") == url.rstrip("/"):
                 continue
@@ -1075,11 +1097,25 @@ def excel_csv(name: str, data: bytes) -> bytes:
     return b"\xef\xbb\xbf" + data if any(ord(c) > 127 for c in text) else data
 
 
+# 더블클릭하면 실행되는 형식: 저장 창 없이 다운로드 폴더에 둘 때는 .txt를 붙여 실행되지 않게 한다
+RUNNABLE_EXT = {".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+                ".wsf", ".wsh", ".hta", ".lnk", ".url", ".msi", ".msp", ".cpl", ".reg", ".jar", ".dll", ".inf",
+                ".scf", ".msc", ".application", ".appref-ms", ".gadget", ".chm", ".iso", ".img", ".vhd", ".vhdx",
+                ".settingcontent-ms", ".library-ms", ".search-ms"}
+
+
+def safe_download_name(name: str) -> str:
+    safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", Path(name).name).strip(" .") or "파일"
+    if Path(safe).suffix.lower() in RUNNABLE_EXT:
+        safe += ".txt"
+    return safe
+
+
 def save_download(name: str, data: bytes) -> Path:
     """다운로드 폴더에 같은 이름이 있으면 (1), (2)…를 붙여 저장한다."""
     d = Path.home() / "Downloads"
     d.mkdir(exist_ok=True)
-    safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", Path(name).name).strip(" .") or "파일"
+    safe = safe_download_name(name)
     p = d / safe
     i = 1
     while p.exists():
@@ -1091,6 +1127,12 @@ def save_download(name: str, data: bytes) -> Path:
 
 # ================================================================ HTTP
 WEB = resource_dir() / "web"
+SESSION_COOKIE = "addi_s"
+# HTML 앱 탭: 화면의 iframe sandbox와 같은 격리를 응답 헤더로도 건다(새 탭으로 직접 열어도 별도 출처).
+# connect-src: 앱이 fetch·XHR·WebSocket으로 바깥(외부·사내 다른 서버)에 데이터를 보내지 못하게 한다.
+# LLM·문서 검색·동영상은 ADDi+ 화면이 postMessage로 대신 부르므로 그대로 된다.
+APP_CSP = ("sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads; "
+           "connect-src blob: data:; form-action 'none'")
 
 
 def app_page(core: Core, app_id: str) -> str | None:
@@ -1197,11 +1239,28 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self.err(f"내부 오류: {e}", 500)
 
+    def _session_ok(self) -> bool:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == SESSION_COOKIE and v and secrets.compare_digest(v, self.core.session):
+                return True
+        return False
+
     def _static(self, path: str):
         core = self.core
         if path in ("/", "/index.html"):
+            extra = {"Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY",
+                     "Referrer-Policy": "no-referrer"}
+            code = (parse_qs(urlparse(self.path).query).get("c") or [""])[0]
+            if code and core.use_launch_code(code):
+                extra["Set-Cookie"] = f"{SESSION_COOKIE}={core.session}; Path=/; HttpOnly; SameSite=Strict"
+            elif not self._session_ok():
+                msg = ("<!doctype html><meta charset='utf-8'><title>ADDi+</title>"
+                       "<p style='font:15px sans-serif;margin:40px'>이 주소는 한 번만 열 수 있습니다. "
+                       "ADDi+를 다시 실행하세요.</p>")
+                return self._send(403, msg.encode("utf-8"), "text/html; charset=utf-8", extra)
             html = (WEB / "index.html").read_text(encoding="utf-8").replace("{{TOKEN}}", core.token)
-            return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", extra)
         m = re.fullmatch(r"/ws/([0-9a-f]{12})/([A-Za-z0-9_\-]+)/(.*)", path)
         if m:
             return self._workspace_file(m.group(1), m.group(2), unquote(m.group(3)))
@@ -1213,7 +1272,7 @@ class Handler(BaseHTTPRequestHandler):
             page = app_page(core, m.group(1))
             if page is None:
                 return self.err("없는 앱", 404)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", {"Content-Security-Policy": APP_CSP})
         m = re.fullmatch(r"/(static|vendor)/([A-Za-z0-9_\-.]+)", path)
         if m:
             base = WEB if m.group(1) == "static" else WEB / "vendor"
@@ -1333,9 +1392,11 @@ class Handler(BaseHTTPRequestHandler):
                 data = Path(f["path"]).read_bytes()
             except OSError:
                 return self.err("파일이 지워졌습니다", 404)
-            disp = "attachment" if q.get("download") else "inline"
+            inline = not q.get("download") and str(f["mime"]).startswith("image/") and f["mime"] != "image/svg+xml"
+            disp = "inline" if inline else "attachment"
             return self._send(200, data, f["mime"],
-                              {"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f['name'])}"})
+                              {"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f['name'])}",
+                               "Content-Security-Policy": "sandbox"})
         if seg == ["files", "open"] and method == "POST":   # 만든 문서를 PowerPoint·Word로 바로 열기(임시 폴더에 복사)
             f = core.mem.file(str(self.body().get("file_id") or ""))
             if not f:

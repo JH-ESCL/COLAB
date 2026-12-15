@@ -50,7 +50,7 @@ jobs:
           path: email_writer/dist/EmailWriter.exe
 
       - name: Publish to release "email-writer-latest" (login-free download)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

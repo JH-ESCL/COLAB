@@ -160,6 +160,17 @@ const st = await addi.video.job(job.id);                              // {state:
   - 남이 올린 앱은 확인을 한 번 더 받고서야 덮어쓸 수 있고, 공유 폴더에서 내리는 것은 올린 사람만 할 수 있습니다.
   - 누가 보고 누가 올릴지는 그 폴더의 파일 서버 권한으로 관리합니다.
 
+## 보안
+- 화면 서버는 이 PC의 `127.0.0.1`에서만 열립니다. 첫 화면은 실행할 때 만든 **1회용 주소**로만 열리고(그 뒤로는 HttpOnly 쿠키),
+  같은 PC의 다른 프로그램·다른 사용자가 주소만 알아서는 열 수 없습니다. 주소를 다시 쓰려면 ADDi+를 다시 실행하세요.
+- HTML 앱·아티팩트는 격리된 창에서 돌고, `fetch`·XHR로 바깥 서버에 직접 접속할 수 없습니다(LLM·문서 검색·동영상은 `addi.*`로).
+  - 다른 앱이 **문서 검색** 색인을 처음 읽을 때 허락을 묻습니다.
+  - 앱의 파일 저장(`addi.saveFile`·`addi.download`·동영상 내보내기)은 언제나 저장 위치를 묻습니다. 창을 못 띄워 다운로드 폴더에 둘 때 실행 파일 형식(.exe·.bat·.lnk 등)은 `.txt`를 붙입니다.
+- 플러그인은 MCP 도구 **자동 승인**을 스스로 켤 수 없습니다(설정에서 사용자가 켬).
+- exe 옆 `WebView2` 폴더의 런타임은 Microsoft 서명이 유효할 때만 씁니다. exe와 이 폴더는 다른 사람이 쓸 수 없는 폴더에 두세요.
+- 공식 exe(Releases)는 main 브랜치에서만 만들고, 같은 곳의 `ADDiPlus.exe.sha256`으로 받은 파일을 확인할 수 있습니다
+  (PowerShell: `Get-FileHash ADDiPlus.exe`).
+
 ## 실행
 - `ADDiPlus.exe`: 앱 창으로 실행합니다(Edge WebView2). 창을 띄울 수 없으면 **Edge(없으면 Chrome)의 앱 창**으로 엽니다. 기본 브라우저(IE일 수 있음)는 둘 다 없을 때만 씁니다.
 - WebView2가 설치되지 않은 PC(폐쇄망 등): 관리자 권한 없이도 앱 창을 쓰려면 Microsoft에서 받은 **WebView2 Fixed Version 런타임**(.cab)을 풀어 `ADDiPlus.exe` 옆 `WebView2` 폴더에 둡니다.
