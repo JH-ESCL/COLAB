@@ -46,7 +46,10 @@
   - 서버가 도구 호출(function calling)을 지원하지 않으면 글 방식(`<tool_call>`)으로 자동 전환합니다.
   - “○○ 앱 만들어줘”라고 하면 HTML 파일을 만든 뒤 `add_app` 도구로 ADDi+ 탭에 추가합니다.
 - **HTML 앱**: HTML 파일 하나로 된 도구를 탭으로 추가하거나 지울 수 있습니다(왼쪽 아래 ＋).
-  - 기본으로 *메일 작성*, *문서 검색*, *동영상 편집* 앱이 들어 있습니다.
+  - 기본으로 *메일 작성*, *문서 검색*, *동영상 편집*, *수식 변환기*, *논문 읽기 도우미* 앱이 들어 있습니다.
+    - **수식 변환기**: 일반 텍스트·LaTeX 수식 → LaTeX·MathML(Word/PowerPoint)·한글(HWP) 수식, 단위 변환, 공학 계산기. 인터넷 없이 동작합니다.
+    - **논문 읽기 도우미**: PDF 논문 보기 + 요약·질문하기·그림/표 설명·참고문헌 정리. LLM은 **ADDi+에 연결된 서버·모델**을 그대로 씁니다(⚙에서 모델·언어만 고름).
+    - 두 앱은 단독 HTML 파일로도 쓸 수 있고, 단독 파일을 고친 뒤 `python tools/embed_standalone_apps.py <수식변환기.html> <논문_읽기_도우미.html>`로 다시 옮깁니다.
 
 ## 📚 문서 검색 앱 (v1.4.0)
 등록한 폴더의 문서를 읽어 색인하고, 질문하면 **그 문서만 근거로** 출처 번호와 함께 답합니다(RAG).
@@ -190,5 +193,6 @@ const st = await addi.video.job(job.id);                              // {state:
   - 만든 파일 모습: `python tests/guide_doc_files.py docs/guide` (LibreOffice 필요, g35e)
   - 문서 내보내기 가이드: [docs/문서_내보내기_가이드.md](docs/문서_내보내기_가이드.md)
   - 동영상 편집 화면 캡처: `python tests/guide_video_shots.py . docs/guide` (g36*), 가이드: [docs/동영상_편집_가이드.md](docs/동영상_편집_가이드.md)
+  - 기본 앱(수식 변환기·논문 도우미) 점검: `python tests/builtin_apps_check.py <PDF 파일> [폴더]`
   - 가이드북 PDF: `python tests/guidebook_pdf.py 가이드북.pdf` (README + 문서 내보내기 + 동영상 편집)
 - 데이터 위치: `%LOCALAPPDATA%\ADDi+`
