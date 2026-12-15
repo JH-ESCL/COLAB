@@ -46,7 +46,7 @@
   - 서버가 도구 호출(function calling)을 지원하지 않으면 글 방식(`<tool_call>`)으로 자동 전환합니다.
   - “○○ 앱 만들어줘”라고 하면 HTML 파일을 만든 뒤 `add_app` 도구로 ADDi+ 탭에 추가합니다.
 - **HTML 앱**: HTML 파일 하나로 된 도구를 탭으로 추가하거나 지울 수 있습니다(왼쪽 아래 ＋).
-  - 기본으로 *메일 작성*, *문서 검색* 앱이 들어 있습니다.
+  - 기본으로 *메일 작성*, *문서 검색*, *동영상 편집* 앱이 들어 있습니다.
 
 ## 📚 문서 검색 앱 (v1.4.0)
 등록한 폴더의 문서를 읽어 색인하고, 질문하면 **그 문서만 근거로** 출처 번호와 함께 답합니다(RAG).
@@ -59,6 +59,23 @@
 - 색인 설정: 제외할 이름(`node_modules, *.tmp` 등), 건너뛸 파일 크기(기본 50MB).
 - 색인은 `%LOCALAPPDATA%\ADDi+\docsearch.db` 한 파일에 저장됩니다(SQLite + numpy, 별도 서버 없음). 문서 내용은 임베딩 계산을 위해 설정한 LLM 서버로만 보내집니다.
 - 다른 HTML 앱에서도 `addi.docs.search()`·`addi.docs.ask()`로 등록된 폴더를 검색할 수 있습니다(폴더 추가·삭제는 문서 검색 앱에서만).
+
+## 🎬 동영상 편집 앱 (v1.5.0)
+동영상·사진·음악을 타임라인에 놓고 잘라 붙인 뒤 **MP4**로 내보냅니다. 별도 프로그램 설치 없이 ADDi+에 들어 있는 ffmpeg으로 만듭니다.
+- **가져오기**: ＋ 파일 추가(파일 열기 창, 여러 개) 또는 끌어다 놓기. 동영상 MP4·MOV·MKV·AVI·WMV·MTS…, 음악 MP3·WAV·M4A·FLAC…, 사진 JPG·PNG…
+  - 원본은 그 자리에서 읽습니다(복사하지 않음). 끌어다 놓은 파일만 `%LOCALAPPDATA%\ADDi+\video\uploads`에 사본을 둡니다.
+  - 미리보기 창이 못 여는 형식(AVI·WMV·HEVC 등)은 미리보기용 작은 MP4를 자동으로 만들어 씁니다. 내보내기는 언제나 원본으로 합니다.
+- **타임라인**: 🎞 영상 / 🔤 글자 / 🎵 음악 세 줄.
+  - 조각 양 끝을 끌어 앞뒤 자르기, 가운데를 끌어 순서 바꾸기, ✂ 자르기(S)로 재생 위치에서 나누기, 복제·삭제, 되돌리기(Ctrl+Z).
+  - 조각마다 속도(0.25×~4×), 소리 크기·끄기, 서서히 나타나기/사라지기, 화면 맞춤(전체 보이기/꽉 채우기).
+  - ＋ 색 화면: 제목 카드용 단색 화면.
+  - ＋ 글자(T): 자막·제목. 크기·색·굵게·배경 상자, 미리보기에서 끌어 위치 옮기기. 미리보기와 똑같은 그림으로 영상에 넣습니다.
+  - 🎵 배경 음악: 시작 위치·쓸 구간·소리 크기·페이드, ‘영상 길이에 맞추기’. 영상 소리와 섞입니다.
+- **내보내기**: **MP4 (H.264 + AAC, 권장)**, WebM(VP9 + Opus), GIF(소리 없음), MP3(소리만). 해상도(1080p/720p/480p, 16:9·9:16·1:1·4:3), 24~60fps, 화질 3단계.
+  저장 위치를 고르면 진행률·남은 시간을 보여 주고, 끝나면 파일·폴더를 바로 엽니다. 도중에 취소할 수 있습니다.
+- 작업 중인 프로젝트는 자동 저장되어 다음에 열어도 그대로입니다.
+- 다른 HTML 앱에서도 `addi.video.*`로 같은 엔진을 쓸 수 있습니다(아래 ‘HTML 앱 만들기’).
+- 자세한 사용법: [동영상 편집 가이드](docs/동영상_편집_가이드.md)
 
 ## MCP·플러그인 (설정 → MCP·플러그인)
 - **MCP 서버**를 붙이면 대화·코딩 탭의 AI가 그 도구를 씁니다. 도구를 쓰기 전에 허용 여부를 묻고, 서버별로 ‘자동 허용’을 켤 수 있습니다.
@@ -118,6 +135,13 @@ await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev
 const hits = await addi.docs.search("출장비 한도", { k: 5 });         // [{name, path, loc, text, score, id}]
 const r = await addi.docs.ask("출장비 한도는?", {}, (tok, full) => out.textContent = full);
 // r = {answer: "…[1]", sources: [{n, name, loc, text, path}], cited: [1]}
+
+// 동영상 (동영상 편집 앱과 같은 ffmpeg 엔진)
+const { added } = await addi.video.pick();                            // 파일 열기 창 → [{id, name, kind, duration, width, height, has_audio}]
+const m = await addi.video.upload(file, (done, total) => …);         // File/Blob 올리기
+const job = await addi.video.render({ format: "mp4", width: 1280, height: 720, fps: 30,
+  clips: [{ media: m.id, in: 2, out: 8 }, { media: "color:#000000", out: 2 }] }, { name: "요약 영상" });   // 저장 위치를 묻고 시작
+const st = await addi.video.job(job.id);                              // {state: "running"|"done"|"error"|"cancelled", progress, path}
 ```
 - 대화에서 “○○ 앱 만들어줘”로 만들 때도, 연결된 MCP 도구 목록을 AI에게 알려 줘서 필요하면 앱이 그 도구를 쓰도록 만듭니다.
 - 탭 이름은 `<title>`에서 가져옵니다.
@@ -154,4 +178,6 @@ const r = await addi.docs.ask("출장비 한도는?", {}, (tok, full) => out.tex
   - 가이드북 캡처: `python tests/guide_shots.py . docs/guide` (빨간 테두리·번호가 들어간 화면 38장)
   - 만든 파일 모습: `python tests/guide_doc_files.py docs/guide` (LibreOffice 필요, g35e)
   - 문서 내보내기 가이드: [docs/문서_내보내기_가이드.md](docs/문서_내보내기_가이드.md)
+  - 동영상 편집 화면 캡처: `python tests/guide_video_shots.py . docs/guide` (g36*), 가이드: [docs/동영상_편집_가이드.md](docs/동영상_편집_가이드.md)
+  - 가이드북 PDF: `python tests/guidebook_pdf.py 가이드북.pdf` (README + 문서 내보내기 + 동영상 편집)
 - 데이터 위치: `%LOCALAPPDATA%\ADDi+`

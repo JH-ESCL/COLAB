@@ -864,6 +864,7 @@ $("#app-save").onclick = async () => {
 /* ================================================================ 앱 브리지 (HTML 앱 ↔ ADDi+) */
 const bridgeStreams = new Map();
 const DOCS_APP = "docsearch", DOCS_ADMIN = ["add", "remove", "pick", "scan", "stop", "settings", "open"];
+const VIDEO_APP = "videoedit", VIDEO_ADMIN = ["add", "remove", "open"];
 function frameOf(win) { return $$(".app-frame").find(f => f.contentWindow === win); }
 function postTheme(frame) {
   try { frame.contentWindow.postMessage({ __addi: 1, type: "theme", theme: currentTheme() }, "*"); } catch { /* 아직 로드 전 */ }
@@ -939,6 +940,19 @@ window.addEventListener("message", async e => {
           chunk: ["docs/chunk?id=" + encodeURIComponent(p.id)] };
         const rt = routes[op];
         if (!rt) throw new Error("알 수 없는 문서 검색 요청: " + op);
+        reply({ result: await api(rt[0], rt[1] ? { body: rt[1] } : {}) });
+        break;
+      }
+      case "video": {       // addi.video.*: 동영상 편집(파일 등록·미리보기·MP4 등 내보내기). 경로로 등록·지우기·열기는 '동영상 편집' 앱에서만
+        const op = String(p.op || "");
+        if (VIDEO_ADMIN.includes(op) && appId !== VIDEO_APP) throw new Error("이 기능은 ‘동영상 편집’ 앱에서만 쓸 수 있습니다.");
+        const routes = { status: ["video/status"], pick: ["video/pick", {}], add: ["video/add", { paths: p.paths }],
+          remove: ["video/remove", { id: p.id }], upload: ["video/upload", p.upload || {}], proxy: ["video/proxy", { id: p.id }],
+          render: ["video/render", { project: p.project, overlays: p.overlays, name: p.name, ask: p.ask !== false }],
+          job: ["video/job?id=" + encodeURIComponent(p.id || "")], cancel: ["video/cancel", { id: p.id }],
+          open: ["video/open", { path: p.path, folder: !!p.folder }] };
+        const rt = routes[op];
+        if (!rt) throw new Error("알 수 없는 동영상 요청: " + op);
         reply({ result: await api(rt[0], rt[1] ? { body: rt[1] } : {}) });
         break;
       }

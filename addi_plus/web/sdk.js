@@ -22,6 +22,13 @@
  *                                                                // {answer, sources:[{n, name, loc, text}], cited:[1,2]}
  *   await addi.docs.status()                                     // 등록 폴더·색인 진행 상황
  *   tools: ["filesystem", "matlab/model_read"]                   // 쓸 서버·도구만 고르기,  onTool: ev => …  // 도구 사용 알림
+ *
+ *   동영상(‘동영상 편집’ 탭과 같은 ffmpeg 엔진)
+ *   await addi.video.status()                 // {ffmpeg, media:[{id, name, kind, duration, width, height, has_audio}], media_base}
+ *   await addi.video.pick()                   // '파일 열기' 창에서 동영상·소리·그림 고르기 → {added:[…]}
+ *   await addi.video.upload(file, (done, total) => …)   // File/Blob 올리기 → 미디어 정보
+ *   const job = await addi.video.render({ format: "mp4", width: 1280, height: 720, clips: [{media: id, in: 0, out: 5}] })
+ *   await addi.video.job(job.id)              // {state: "running"|"done"|"error"|"cancelled", progress, path}
  */
 (function () {
   "use strict";
@@ -124,6 +131,36 @@
       stop: function () { return call("docs", { op: "stop" }); },
       settings: function (s) { return call("docs", { op: "settings", settings: s }); },
       open: function (path, folder) { return call("docs", { op: "open", path: String(path), folder: !!folder }); }
+    },
+    video: {
+      status: function () { return call("video", { op: "status" }); },
+      pick: function () { return call("video", { op: "pick" }); },
+      proxy: function (id) { return call("video", { op: "proxy", id: id }); },
+      render: function (project, opts) {
+        opts = opts || {};
+        return call("video", { op: "render", project: project, overlays: opts.overlays || [], name: opts.name || "", ask: opts.ask !== false });
+      },
+      job: function (id) { return call("video", { op: "job", id: id }); },
+      cancel: function (id) { return call("video", { op: "cancel", id: id }); },
+      upload: function (file, onProgress) {         // 큰 파일도 8MB씩 나눠 올린다
+        var CH = 8 * 1024 * 1024, total = file.size || 0;
+        function up(x) { return call("video", { op: "upload", upload: x }); }
+        return up({ op: "start", name: file.name || "video.mp4" }).then(function (r) {
+          var id = r.id, off = 0;
+          function next() {
+            if (off >= total) return up({ op: "finish", id: id });
+            var part = file.slice(off, Math.min(total, off + CH));
+            return part.arrayBuffer().then(function (buf) {
+              return up({ op: "chunk", id: id, offset: off, b64: b64of(buf) });
+            }).then(function (res) { off = res.size; if (onProgress) { try { onProgress(off, total); } catch (e) { console.error(e); } } return next(); });
+          }
+          return next().catch(function (e) { up({ op: "cancel", id: id }).catch(function () {}); throw e; });
+        });
+      },
+      // 아래는 ‘동영상 편집’ 앱에서만 쓸 수 있음
+      add: function (paths) { return call("video", { op: "add", paths: [].concat(paths) }); },
+      remove: function (id) { return call("video", { op: "remove", id: id }); },
+      open: function (path, folder) { return call("video", { op: "open", path: String(path), folder: !!folder }); }
     }
   };
   window.addi = addi;
