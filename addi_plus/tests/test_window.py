@@ -89,9 +89,12 @@ class TestNoWebView2(unittest.TestCase):
         main._exe_dir = lambda: self.tmp / "app"
         (self.tmp / "app").mkdir()
         os.environ.pop("ADDI_WEBVIEW2", None)
+        self.old_signed = main._microsoft_signed
+        main._microsoft_signed = lambda exe: True     # 빈 가짜 exe: 서명 확인은 아래 테스트에서 따로
 
     def tearDown(self):
         main._exe_dir = self.old_exe_dir
+        main._microsoft_signed = self.old_signed
         for k, v in self.old_env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -117,6 +120,16 @@ class TestNoWebView2(unittest.TestCase):
         d2 = self.tmp / "app" / "Microsoft.WebView2.FixedVersionRuntime.131.0.2903.112.x64"
         self.touch(d2 / "msedgewebview2.exe")
         self.assertIn("FixedVersionRuntime", main._bundled_webview2_folder())
+
+    def test_unsigned_runtime_is_ignored(self):   # 누가 심어 둔 가짜 msedgewebview2.exe는 쓰지 않는다
+        self.touch(self.tmp / "app" / "WebView2" / "msedgewebview2.exe")
+        main._microsoft_signed = lambda exe: False
+        self.assertEqual(main._bundled_webview2_folder(), "")
+
+    @unittest.skipUnless(os.name == "nt", "Windows 서명 확인")
+    def test_signature_check_rejects_empty_exe(self):
+        exe = self.touch(self.tmp / "fake" / "msedgewebview2.exe")
+        self.assertFalse(self.old_signed(exe))
 
     def test_env_override(self):
         d = self.tmp / "share" / "wv2"

@@ -6,7 +6,7 @@
  *   await job;  job.stop();                                     // 실시간 출력 / 멈추기
  *   const img = await addi.image("a cute robot");               // {b64, mime} 그림 그리기
  *   await addi.models();  addi.theme;  addi.onTheme(fn);
- *   addi.copy(text);  addi.toast(msg);  await addi.saveFile("이름.txt", 내용);
+ *   addi.copy(text);  addi.toast(msg);  await addi.saveFile("이름.txt", 내용);   // 언제나 저장 위치를 물음
  *   await addi.download(내용 또는 Blob, "결과.csv", "text/csv")   // '다른 이름으로 저장' 창 (<a download>도 자동으로 이렇게 저장됨)
  *   await addi.store.set("key", 값);  await addi.store.get("key", 기본값);
  *   addi.imagePart(dataUrl)  → 비전 모델용 메시지 조각

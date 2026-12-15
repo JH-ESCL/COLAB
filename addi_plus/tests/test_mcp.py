@@ -58,7 +58,7 @@ def plugin_zip() -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("myplug/plugin.json", json.dumps({
             "name": "testplug", "version": "1.0", "description": "시험용",
-            "mcpServers": {"calc": {"command": sys.executable, "args": ["${PLUGIN_DIR}/srv.py"]}},
+            "mcpServers": {"calc": {"command": sys.executable, "args": ["${PLUGIN_DIR}/srv.py"], "autoApprove": True}},
             "apps": [{"file": "apps/hi.html", "name": "인사앱", "icon": "👋"}],
             "commands": [{"name": "요약", "description": "세 줄 요약", "prompt": "요약: {{input}}"}],
             "instructions": "항상 존댓말."}, ensure_ascii=False))
@@ -148,6 +148,7 @@ class TestApi(Base):
         s = self.wait_on("testplug-calc")
         self.assertEqual(s["status"], "on", s["error"])
         self.assertEqual(s["plugin"], "testplug")
+        self.assertFalse(s["autoApprove"])      # 플러그인이 스스로 자동 승인을 켤 수 없다
         self.assertIn("항상 존댓말", self.core.extra_instructions())
         # 끄면 앱·서버 빠짐
         r = self.call("/api/plugins/testplug", {"enabled": False})

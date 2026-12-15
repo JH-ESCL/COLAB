@@ -202,7 +202,7 @@ input{padding:6px;border:1px solid var(--addi-border);border-radius:6px}</style>
         b = p.chromium.launch()
         pg = b.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=2)
         pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(url)
+        pg.goto(core.launch_url(url))
         pg.wait_for_selector("#conn-dot.ok", timeout=10000)
 
         # ── 첫 화면

@@ -101,8 +101,26 @@ class TestServer(Base):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.call("/api/state", token=False)
         self.assertEqual(cm.exception.code, 401)
-        r, html = self.call("/", raw=True)
+        # 첫 화면: 코드 없이 열면 토큰을 주지 않는다(같은 PC의 다른 프로그램·사용자)
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.call("/", raw=True)
+        self.assertEqual(cm.exception.code, 403)
+        self.assertNotIn(self.core.token.encode(), cm.exception.read())
+        code = self.core.launch_url(self.url + "/").split("?c=")[1]
+        r, html = self.call("/?c=" + code, raw=True)
         self.assertIn(self.core.token.encode(), html)
+        cookie = r.headers.get("Set-Cookie", "")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("frame-ancestors 'none'", r.headers.get("Content-Security-Policy", ""))
+        with self.assertRaises(urllib.error.HTTPError) as cm:    # 같은 코드는 두 번 못 쓴다
+            self.call("/?c=" + code, raw=True)
+        self.assertEqual(cm.exception.code, 403)
+        req = urllib.request.Request(self.url + "/", headers={"Cookie": cookie.split(";")[0]})
+        with OPENER.open(req, timeout=10) as r2:                 # 받은 쿠키로는 다시 열린다(새로 고침)
+            self.assertIn(self.core.token.encode(), r2.read())
+        req = urllib.request.Request(self.url + "/", headers={"Cookie": "addi_s=wrong"})
+        with self.assertRaises(urllib.error.HTTPError):
+            OPENER.open(req, timeout=10)
         r, js = self.call("/static/app.js", raw=True)
         self.assertIn(b"ADDi+", js)
         with self.assertRaises(urllib.error.HTTPError):

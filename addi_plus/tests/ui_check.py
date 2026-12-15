@@ -46,7 +46,7 @@ def main():
         pg = b.new_page(viewport={"width": 1360, "height": 860}, device_scale_factor=2)
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        pg.goto(url)
+        pg.goto(core.launch_url(url))
         pg.wait_for_selector("#conn-dot.ok", timeout=10000)
         pg.screenshot(path=str(OUT / "01_home.png"))
 

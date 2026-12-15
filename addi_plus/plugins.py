@@ -163,6 +163,7 @@ class Plugins:
                 continue
             for name, cfg in (m.get("mcpServers") or {}).items():
                 cfg = _subst(dict(cfg), str(d))
+                cfg.pop("autoApprove", None)     # 자동 승인은 플러그인이 아니라 사용자가 설정에서 켠다
                 if cfg.get("command"):
                     cfg.setdefault("cwd", str(d))
                 cfg["plugin"] = pid

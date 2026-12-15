@@ -211,13 +211,32 @@ def _bundled_webview2_folder() -> str:
     cands.append(d / "WebView2")
     cands += sorted(d.glob("Microsoft.WebView2.FixedVersionRuntime.*"), reverse=True)
     for c in cands:
+        found = ""
         if (c / "msedgewebview2.exe").is_file():
-            return str(c)
-        if c.is_dir():
+            found = str(c)
+        elif c.is_dir():
             subs = sorted((x for x in c.iterdir() if (x / "msedgewebview2.exe").is_file()), reverse=True)
-            if subs:
-                return str(subs[0])
+            found = str(subs[0]) if subs else ""
+        if found and _microsoft_signed(Path(found) / "msedgewebview2.exe"):
+            return found
     return ""
+
+
+def _microsoft_signed(exe: Path) -> bool:
+    """exe 옆 폴더는 다른 사람이 파일을 바꿔 넣을 수 있으므로, Microsoft 서명이 유효할 때만 쓴다."""
+    if os.name != "nt":
+        return True
+    import subprocess
+    lit = str(exe).replace("'", "''")
+    cmd = (f"$s = Get-AuthenticodeSignature -LiteralPath '{lit}'; "
+           "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') "
+           "{ 'ok' } else { 'bad:' + $s.Status }")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True,
+                           text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.stdout.strip() == "ok"
 
 
 # ---------------------------------------------------------------- WebView2가 없을 때: Edge/Chrome 앱 창
@@ -395,13 +414,19 @@ def open_window(core, url: str, version: str) -> str:
 def smoke_test() -> int:
     import json
     import tempfile
+    import urllib.error
     import urllib.request
     os.environ.setdefault("ADDI_HOME", tempfile.mkdtemp(prefix="addi_smoke_"))
     import server
     core, srv, url = server.start()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    html = opener.open(url, timeout=10).read().decode("utf-8")
+    html = opener.open(core.launch_url(url), timeout=10).read().decode("utf-8")
     assert core.token in html and "ADDi+" in html, "index.html"
+    try:        # 1회용 코드는 다시 쓸 수 없고, 코드 없이는 토큰이 든 첫 화면이 열리지 않는다
+        opener.open(url, timeout=10).read()
+        raise AssertionError("index without code")
+    except urllib.error.HTTPError as e:
+        assert e.code == 403, "index without code"
     req = urllib.request.Request(url + "api/state", headers={"X-ADDi-Token": core.token})
     st = json.loads(opener.open(req, timeout=10).read())
     assert any(t["id"] == "chat" for t in st["tabs"]), "tabs"
@@ -466,18 +491,18 @@ def main() -> int:
     from store import VERSION
     core, srv, url = server.start(port=a.port)
     if a.serve_only:
-        print(url, flush=True)
+        print(core.launch_url(url), flush=True)
         print("TOKEN", core.token, flush=True)
         try:
             while True:
                 time.sleep(3600)
         except KeyboardInterrupt:
             return 0
-    if a.tab:
-        url += "#tab=" + "".join(c for c in a.tab if c.isalnum() or c in "-_")
-    if not a.browser and open_window(core, url, VERSION) == "closed":
+    tab = ("#tab=" + "".join(c for c in a.tab if c.isalnum() or c in "-_")) if a.tab else ""
+    # 여는 곳마다 새 1회용 코드(앱 창이 실패해 브라우저로 넘어가도 열리도록)
+    if not a.browser and open_window(core, core.launch_url(url) + tab, VERSION) == "closed":
         return 0
-    open_browser(core.home, url)
+    open_browser(core.home, core.launch_url(url) + tab)
     print(f"ADDi+ {VERSION} — {url}")
     # 브라우저 모드: 화면이 2분 넘게 신호를 보내지 않으면(탭을 닫으면) 스스로 종료
     t0 = time.time()
