@@ -105,8 +105,13 @@ jobs:
           name: ADDiPlus-windows
           path: addi_plus/dist/ADDiPlus.exe
 
+      - name: SHA-256 of the exe (받은 파일이 진짜인지 확인용)
+        shell: pwsh
+        run: (Get-FileHash dist\ADDiPlus.exe -Algorithm SHA256).Hash.ToLower() + "  ADDiPlus.exe" | Set-Content -Encoding ascii dist\ADDiPlus.exe.sha256
+
+      # 공식 배포본은 검토를 거쳐 main에 합쳐진 코드로만 만든다(작업 브랜치 push는 빌드·테스트만)
       - name: Publish to release "addi-plus-latest"
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,5 +122,5 @@ jobs:
               --title "ADDi+ (latest build)" \
               --notes "사내 LLM 통합 도우미 ADDi+의 Windows 실행 파일입니다. ADDiPlus.exe를 내려받아 실행하세요. 제작: SJH"
           fi
-          gh release upload "$TAG" dist/ADDiPlus.exe -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" dist/ADDiPlus.exe dist/ADDiPlus.exe.sha256 -R "$GITHUB_REPOSITORY" --clobber
           echo "Download: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ADDiPlus.exe"

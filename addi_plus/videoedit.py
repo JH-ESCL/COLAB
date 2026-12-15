@@ -44,6 +44,7 @@ FORMATS = {      # 내보내기 형식: 확장자, ffmpeg -f, 설명
 }
 QUALITY = {"high": (18, "medium", "192k", 28), "medium": (23, "fast", "160k", 33), "low": (28, "veryfast", "128k", 38)}
 MAX_UPLOAD = 8 * 1024 ** 3
+MAX_UPLOAD_DIR = 20 * 1024 ** 3     # 끌어다 놓은 사본 전체(앱이 디스크를 가득 채우지 못하게)
 MAX_OVERLAYS = 60
 
 
@@ -437,6 +438,10 @@ class VideoEditor:
     def upload(self, b: dict) -> dict:
         op = b.get("op")
         if op == "start":
+            used = sum(f.stat().st_size for f in (self.dir / "uploads").glob("*") if f.is_file()) \
+                if (self.dir / "uploads").is_dir() else 0
+            if used > MAX_UPLOAD_DIR:
+                raise VideoError("끌어다 놓은 파일이 너무 많습니다(전체 20GB). 목록에서 안 쓰는 파일을 빼세요.")
             name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", Path(str(b.get("name") or "video.mp4")).name).strip(" .")
             uid = uuid.uuid4().hex[:12]
             d = self.dir / "uploads"
