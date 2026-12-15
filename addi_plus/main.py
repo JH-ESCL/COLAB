@@ -220,6 +220,25 @@ def ask_folder(webview, win):
     return r if isinstance(r, str) else r[0]
 
 
+MEDIA_TYPES = ("Media files (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm;*.wmv;*.mpg;*.mpeg;*.ts;*.mts;*.3gp;"
+               "*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg;*.opus;*.wma;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff)",
+               "All files (*.*)")
+
+
+def ask_open_files(webview, win):
+    """'파일 열기' 창, 여러 개 고르기 (동영상 편집 앱). 고른 경로 목록, 취소면 None."""
+    kind = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
+    vids = Path.home() / "Videos"
+    start = str(vids if vids.is_dir() else Path.home())
+    try:
+        r = win.create_file_dialog(kind, directory=start, allow_multiple=True, file_types=MEDIA_TYPES)
+    except ValueError:            # 파일 형식 표기를 못 읽는 버전
+        r = win.create_file_dialog(kind, directory=start, allow_multiple=True)
+    if not r:
+        return None
+    return [r] if isinstance(r, str) else list(r)
+
+
 def open_window(core, url: str, version: str) -> str:
     """앱 창으로 연다. 창이 정상적으로 쓰이다 닫히면 "closed", 브라우저로 바꿔야 하면 "fallback"."""
     home = core.home
@@ -268,6 +287,7 @@ def open_window(core, url: str, version: str) -> str:
         threading.Thread(target=watch, daemon=True).start()
         core.save_dialog = lambda name: ask_save_path(webview, win, name)
         core.folder_dialog = lambda: ask_folder(webview, win)
+        core.open_dialog = lambda: ask_open_files(webview, win)
         try:
             webview.settings["ALLOW_DOWNLOADS"] = True     # 그 밖의 다운로드도 WebView2가 받도록
         except Exception:  # noqa: BLE001
@@ -319,6 +339,18 @@ def smoke_test() -> int:
     assert stats["updated"] == 1 and hits and "10만" in hits[0].text, "docsearch"
     idx.close()
     print("docsearch", stats["updated"], len(hits))
+    import videoedit     # 동영상 편집: exe 안의 ffmpeg으로 MP4가 실제로 만들어지는지, 기본 앱이 깔렸는지
+    assert any(t["id"] == "videoedit" for t in st["tabs"]), "videoedit app"
+    vd = Path(tempfile.mkdtemp(prefix="addi_video_"))
+    ve = videoedit.VideoEditor(vd)
+    job = ve.start_render({"width": 320, "height": 180, "fps": 15, "format": "mp4",
+                           "clips": [{"media": "color:#5b4cf0", "out": 1}]}, [], str(vd / "smoke.mp4"))
+    t0 = time.time()
+    while ve.job_public(job["id"])["state"] == "running" and time.time() - t0 < 60:
+        time.sleep(0.2)
+    jr = ve.job_public(job["id"])
+    assert jr["state"] == "done" and (vd / "smoke.mp4").read_bytes()[4:8] == b"ftyp", ("videoedit", jr.get("error"))
+    print("videoedit", videoedit.ffmpeg_exe(), jr["size"])
     print("SMOKE OK", len(st["tabs"]), "tabs")
     return 0
 

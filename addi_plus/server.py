@@ -29,6 +29,7 @@ import mcp
 import mcp_catalog as CAT
 from plugins import Plugins
 import pylibs
+import videoedit
 import roles as R
 from store import AUTHOR, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
 
@@ -73,7 +74,9 @@ class Core:
         self.window_note = ""   # 앱 창 대신 브라우저로 열린 이유 (main.open_window)
         self.save_dialog = None   # 앱 창일 때 '다른 이름으로 저장' 창 (이름 → 경로 | "" 실패 | None 취소)
         self.folder_dialog = None  # 앱 창일 때 '폴더 선택' 창 (→ 경로 | None 취소)
+        self.open_dialog = None    # 앱 창일 때 '파일 열기' 창 (→ 경로 목록 | None 취소)
         self.docs = docsearch.DocIndex(self.home)   # 문서 검색 앱의 폴더 색인
+        self.video = videoedit.VideoEditor(self.home)   # 동영상 편집 앱
         self.runs: dict[str, agent.Run] = {}
         self.py_env = agent.python_env(self.home)
         self.pip_lock = threading.Lock()
@@ -1202,6 +1205,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/ws/([0-9a-f]{12})/([A-Za-z0-9_\-]+)/(.*)", path)
         if m:
             return self._workspace_file(m.group(1), m.group(2), unquote(m.group(3)))
+        m = re.fullmatch(r"/vmedia/([A-Za-z0-9_\-]+)/([0-9a-f]{6,32})(?:/(thumb|wave))?", path)
+        if m:
+            return self._video_media(m.group(1), m.group(2), m.group(3) or "", parse_qs(urlparse(self.path).query))
         m = re.fullmatch(r"/apps/([A-Za-z0-9_\-]+)/?", path)
         if m:
             page = app_page(core, m.group(1))
@@ -1384,6 +1390,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"b64": base64.b64encode(img).decode(), "mime": "image/png"})
         if head == "docs":
             return self._docs(method, seg[1:], q)
+        if head == "video":
+            return self._video(method, seg[1:], q)
         if head == "apps":
             if len(seg) == 1 and method == "GET":
                 return self.json(core.apps.list())
@@ -1522,6 +1530,138 @@ class Handler(BaseHTTPRequestHandler):
             open_in_explorer(Path(path).parent if b.get("folder") else Path(path))
             return self.json({"ok": True})
         return self.err("없는 경로", 404)
+
+    def _video(self, method: str, seg: list, q: dict):
+        """동영상 편집 앱: 파일 등록·미리보기 변환·내보내기(MP4 등)."""
+        core, ve = self.core, self.core.video
+        op = seg[0] if seg else ""
+        try:
+            if op == "status" and method == "GET":
+                return self.json(ve.status())
+            if op == "pick" and method == "POST":     # 윈도우 '파일 열기' 창(여러 개). 브라우저로 열린 경우엔 끌어다 놓기·경로 입력
+                if not core.open_dialog:
+                    return self.json({"unsupported": True})
+                try:
+                    paths = core.open_dialog()
+                except Exception:  # noqa: BLE001
+                    return self.json({"unsupported": True})
+                added, errors = [], []
+                for pth in paths or []:
+                    try:
+                        added.append(ve.add(pth))
+                    except videoedit.VideoError as e:
+                        errors.append(str(e))
+                return self.json({"added": added, "errors": errors, "cancelled": not paths, "media": ve.list()})
+            if op == "add" and method == "POST":
+                b = self.body()
+                added, errors = [], []
+                for pth in (b.get("paths") or [b.get("path")]):
+                    if pth:
+                        try:
+                            added.append(ve.add(str(pth)))
+                        except videoedit.VideoError as e:
+                            errors.append(str(e))
+                return self.json({"added": added, "errors": errors, "media": ve.list()})
+            if op == "remove" and method == "POST":
+                ve.remove(str(self.body().get("id") or ""))
+                return self.json({"media": ve.list()})
+            if op == "upload" and method == "POST":
+                return self.json(ve.upload(self.body()))
+            if op == "proxy" and method == "POST":
+                return self.json(ve.make_proxy(str(self.body().get("id") or "")))
+            if op == "render" and method == "POST":
+                b = self.body()
+                project = b.get("project") or {}
+                fmt = project.get("format") if project.get("format") in videoedit.FORMATS else "mp4"
+                name = ve.default_name(fmt, b.get("name") or "")
+                ve.validate(project)
+                path = None
+                if core.save_dialog and b.get("ask", True):
+                    try:
+                        path = core.save_dialog(name)
+                    except Exception:  # noqa: BLE001 — 창을 못 띄우면 다운로드 폴더에 저장
+                        path = ""
+                    if path is None:
+                        return self.json({"cancelled": True})
+                if not path:
+                    d = Path.home() / "Downloads"
+                    d.mkdir(exist_ok=True)
+                    path, i = d / name, 1
+                    while path.exists():
+                        path = d / f"{Path(name).stem} ({i}){Path(name).suffix}"
+                        i += 1
+                return self.json(ve.start_render(project, b.get("overlays") or [], str(path)))
+            if op == "job" and method == "GET":
+                return self.json(ve.job_public((q.get("id") or [""])[0]))
+            if op == "cancel" and method == "POST":
+                ve.cancel(str(self.body().get("id") or ""))
+                return self.json({"ok": True})
+            if op == "open" and method == "POST":       # 이 앱이 만든 파일만 연다
+                b = self.body()
+                path = str(b.get("path") or "")
+                if path not in ve.outputs or not Path(path).is_file():
+                    return self.err("내보낸 파일이 아닙니다.", 404)
+                open_in_explorer(Path(path).parent if b.get("folder") else Path(path))
+                return self.json({"ok": True})
+        except videoedit.VideoError as e:
+            return self.err(str(e))
+        return self.err("없는 경로", 404)
+
+    def _video_media(self, key: str, mid: str, sub: str, q: dict):
+        """미리보기용 원본·변환본(<video src>, 구간 요청 지원)·썸네일·파형."""
+        ve = self.core.video
+        if not secrets.compare_digest(key, ve.key):
+            return self.err("허용되지 않은 접근", 403)
+        if sub == "thumb":
+            try:
+                t, w = float((q.get("t") or ["0"])[0]), int((q.get("w") or ["160"])[0])
+            except ValueError:
+                t, w = 0.0, 160
+            data = ve.thumb(mid, t, w)
+            return self._send(200, data, "image/jpeg", {"Cache-Control": "max-age=3600"}) if data else self.err("없음", 404)
+        if sub == "wave":
+            data = ve.wave(mid, (q.get("c") or ["8b80ff"])[0])
+            return self._send(200, data, "image/png") if data else self.err("없음", 404)
+        p = ve.file_for(mid, bool(q.get("proxy")))
+        if not p:
+            return self.err("없는 파일", 404)
+        size = p.stat().st_size
+        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        if p.suffix.lower() == ".mov":
+            ctype = "video/mp4"       # WebView2는 H.264 .mov도 mp4로 알려 주면 재생한다
+        start, end = 0, size - 1
+        rng = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if rng and (rng.group(1) or rng.group(2)):
+            if rng.group(1):
+                start = int(rng.group(1))
+                end = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+            else:
+                start = max(0, size - int(rng.group(2)))
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+        n = end - start + 1
+        self.send_response(206 if rng and (rng.group(1) or rng.group(2)) else 200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(n))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        if n != size or rng:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with open(p, "rb") as f:
+            f.seek(start)
+            left = n
+            while left > 0:
+                buf = f.read(min(1 << 20, left))
+                if not buf:
+                    break
+                self.wfile.write(buf)
+                left -= len(buf)
+        return None
 
     def _pylibs(self, method: str, seg: list):
         """코딩 탭용 외부 파이썬 라이브러리: 목록 / 설치 / 제거 / 폴더 열기."""
