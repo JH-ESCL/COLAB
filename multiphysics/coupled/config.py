@@ -34,8 +34,13 @@ def _abs(path, base):
     return path if os.path.isabs(path) else os.path.normpath(os.path.join(base, path))
 
 
-def load_coupled_config(path_or_dict):
+def load_coupled_config(path_or_dict, mode=None):
     """연동 입력 → 정리된 dict. 각 솔버 입력의 상대 경로는 절대 경로로 바꿉니다."""
+    if isinstance(path_or_dict, dict) and path_or_dict.get("_loaded"):
+        cfg = path_or_dict                       # 이미 정리된 설정 (run_coupled 에 그대로 넘긴 경우)
+        if mode:
+            cfg["coupling"]["mode"] = mode
+        return cfg
     if isinstance(path_or_dict, dict):
         raw = copy.deepcopy(path_or_dict)
         base = raw.pop("_base_dir", os.getcwd())
@@ -45,7 +50,7 @@ def load_coupled_config(path_or_dict):
     for key in ("aero", "mbd", "structure", "coupling"):
         if key not in raw:
             raise ValueError(f"연동 입력에 '{key}' 구역이 없습니다.")
-    cfg = {"name": str(raw.get("name", "coupled")), "_base_dir": base}
+    cfg = {"name": str(raw.get("name", "coupled")), "_base_dir": base, "_loaded": True}
 
     aero, abase = _sub_input(raw["aero"], base, "aero")
     g = aero.setdefault("geometry", {})
@@ -92,7 +97,14 @@ def load_coupled_config(path_or_dict):
         raise ValueError("coupling.mbd_to_structure.structure_side 는 i 또는 j 입니다.")
     m2s.setdefault("instants", ["max_force", "max_moment"])
     m2s["translate"] = np.asarray(m2s.get("translate", [0, 0, 0]), float)
-    cfg["coupling"] = {"aero_to_mbd": a2m, "mbd_to_structure": m2s}
+    mode = str(mode or c.get("mode", "one_way")).lower().replace("-", "_")
+    if mode not in ("one_way", "two_way"):
+        raise ValueError("coupling.mode 는 one_way 또는 two_way 입니다.")
+    if mode == "two_way" and solver != "step_fea":
+        raise ValueError("양방향(two_way) 연동은 structure.solver: step_fea 에서 지원합니다.")
+    at = a2m.get("alpha_table") or {}
+    a2m["alpha_table"] = [float(at.get("min", -6.0)), float(at.get("max", 20.0)), float(at.get("step", 2.0))]
+    cfg["coupling"] = {"mode": mode, "aero_to_mbd": a2m, "mbd_to_structure": m2s}
 
     out = raw.get("output") or {}
     cfg["output"] = {"dir": _abs(out.get("dir", "results"), base), "dpi": int(out.get("dpi", 130)),

@@ -1,5 +1,6 @@
 {
   "name": "wing_pylon_gust",
+  "mode": "one_way",
   "aero": {
     "roi": "total",
     "alpha_deg": 6.0,
@@ -187,5 +188,5 @@
       }
     ]
   },
-  "elapsed_s": 163.6767601966858
+  "elapsed_s": 120.01552867889404
 }

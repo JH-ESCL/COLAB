@@ -29,7 +29,7 @@ def _style(ax, title=None, xlabel=None, ylabel=None):
 def _marks(ax, cases):
     for k, c in enumerate(cases):
         ax.axvline(c["time"], color=INK2, lw=1, ls="--")
-        ax.annotate(c["label"], (c["time"], 1.0), xycoords=("data", "axes fraction"), xytext=(3, -12),
+        ax.annotate(c["label"], (c["time"], 1.0), xycoords=("data", "axes fraction"), xytext=(3, -12 - 11 * k),
                     textcoords="offset points", fontsize=8, color=INK2)
 
 
@@ -66,18 +66,41 @@ def make_all(out_dir, aero, mbd, struct, dpi=130):
     axs[0].plot(t, mbd["velocity"], color=C[0], lw=2)
     _style(axs[0], f"자유류 속도 (동압 배율 이력: {mbd['history']})", None, "V [m/s]")
     s = mbd["factor"]
+    Fa = mbd["aero_F_N"] if "aero_F_N" in mbd else np.outer(s, aero["F_N"])
+    Ma = mbd["aero_M_Nm"] if "aero_M_Nm" in mbd else np.outer(s, aero["M_Nm"])
     for k, a in enumerate("xyz"):
-        axs[1].plot(t, aero["F_N"][k] * s, color=C[k], lw=2, label=f"F{a}")
-    _style(axs[1], "공력 하중 (작용점, MBD 좌표)", None, "힘 [N]")
+        axs[1].plot(t, Fa[:, k], color=C[k], lw=2, label=f"F{a}")
+    _style(axs[1], "공력 하중 (작용점, MBD 좌표)" + (" — 날개 자세 되먹임" if "aero_F_N" in mbd else ""),
+           None, "힘 [N]")
     axs[1].legend(frameon=False, fontsize=9, ncol=3)
     for k, a in enumerate("xyz"):
-        axs[2].plot(t, aero["M_Nm"][k] * s, color=C[k], lw=2, label=f"M{a}")
+        axs[2].plot(t, Ma[:, k], color=C[k], lw=2, label=f"M{a}")
     _style(axs[2], "공력 모멘트 (작용점 기준)", "시간 [s]", "모멘트 [N·m]")
     axs[2].legend(frameon=False, fontsize=9, ncol=3)
     files.append(_save(fig, out_dir, "01_aero_load_history.png", dpi))
 
-    # 2) 동역학 응답 (조인트 각도) — 있으면
-    if "joint_angle" in mbd:
+    # 2) 동역학 응답 (조인트 각도, 양방향이면 유효 받음각과 지지점 변위)
+    if "alpha_eff_deg" in mbd:
+        unit, ang = mbd.get("joint_angle", ("deg", None))
+        fig, axs = plt.subplots(3, 1, figsize=(8, 8.2), sharex=True, constrained_layout=True)
+        if ang is not None:
+            axs[0].plot(t, ang, color=C[0], lw=2)
+        _marks(axs[0], cases)
+        _style(axs[0], f"조인트 '{mbd['joint']}' 상대 회전각", None, f"각도 [{unit}]")
+        axs[1].plot(t, mbd["alpha_eff_deg"], color=C[1], lw=2)
+        if mbd.get("alpha_stall_deg") is not None:
+            axs[1].axhline(mbd["alpha_stall_deg"], color=INK2, lw=1, ls=":")
+            axs[1].annotate("실속 경고 각", (t[0], mbd["alpha_stall_deg"]), xytext=(2, 3), textcoords="offset points",
+                            fontsize=8, color=INK2)
+        _marks(axs[1], cases)
+        _style(axs[1], "유효 받음각 α_eff = α0 + 피치 − v_z(¾c)/V", None, "α_eff [deg]")
+        for k, a in enumerate("xyz"):
+            axs[2].plot(t, mbd["support_disp_mm"][:, k], color=C[k], lw=2, label=f"u{a}")
+        _marks(axs[2], cases)
+        _style(axs[2], "구조 연결 면(기둥 끝) 변위 — 축약 강성", "시간 [s]", "변위 [mm]")
+        axs[2].legend(frameon=False, fontsize=9, ncol=3)
+        files.append(_save(fig, out_dir, "02_joint_angle.png", dpi))
+    elif "joint_angle" in mbd:
         unit, ang = mbd["joint_angle"]
         fig, ax = plt.subplots(figsize=(8, 3.4), constrained_layout=True)
         ax.plot(t, ang, color=C[0], lw=2)
