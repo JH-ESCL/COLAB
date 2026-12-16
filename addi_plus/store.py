@@ -1,6 +1,7 @@
 """ADDi+ 저장소: 설정(config.json), 대화(SQLite), 첨부·생성 파일, 앱(HTML 탭)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -223,28 +224,111 @@ BUILTIN_TABS = [
 ]
 
 
+# 앱이 자기 폴더에 쓸 수 없는 파일: 앱 본체·정보 파일과 실행될 수 있는 형식
+RUNNABLE_EXT = {".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+                ".wsf", ".wsh", ".hta", ".lnk", ".url", ".msi", ".msp", ".cpl", ".reg", ".jar", ".dll", ".inf",
+                ".scf", ".msc", ".application", ".appref-ms", ".gadget", ".chm", ".iso", ".img", ".vhd", ".vhdx",
+                ".settingcontent-ms", ".library-ms", ".search-ms"}
+APP_ID_RE = re.compile(r"[A-Za-z0-9_\-]+")
+APP_FILE_MAX = 20 * 1024 * 1024        # 앱이 읽는 파일 하나
+APP_WRITE_MAX = 10 * 1024 * 1024       # 앱이 쓰는 파일 하나
+APP_FILES_MAX = 500                    # 목록에 보이는 파일 수
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 class Apps:
-    """사용자 HTML 앱. apps/<id>/index.html + manifest.json. 탭 순서·숨김은 tabs.json."""
+    """사용자 HTML 앱. apps/<id>/index.html + manifest.json. 탭 순서·숨김은 tabs.json.
+
+    앱 폴더(apps/<id>/)에 넣은 설정 파일 등은 앱이 addi.files로 읽는다.
+    index.html을 직접 고치면 탭이 다시 불러오고, 폴더에 index.html만 넣어도 새 앱으로 잡힌다."""
 
     def __init__(self, home: Path):
         self.dir = home / "apps"
         self.dir.mkdir(exist_ok=True)
         self.tabs_path = home / "tabs.json"
+        self._hash_cache: dict[str, tuple] = {}
         self._install_bundled()
 
-    def _install_bundled(self):
-        """처음 실행할 때 기본 제공 앱(메일 다듬기 등)을 설치한다. 사용자가 지운 앱은 다시 깔지 않는다."""
-        state = self._tabs_state()
+    def _bundled_src(self) -> dict[str, Path]:
         src = resource_dir() / "builtin_apps"
-        for f in sorted(src.glob("*.html")) if src.is_dir() else []:
-            app_id = f.stem
-            if app_id in state.get("installed_bundled", []):
+        return {f.stem: f for f in sorted(src.glob("*.html"))} if src.is_dir() else {}
+
+    def _install_bundled(self):
+        """기본 제공 앱(메일 다듬기 등)을 설치·갱신한다.
+        - 처음 실행: 설치. 사용자가 지운 앱은 다시 깔지 않는다.
+        - ADDi+가 새 버전이면: 사용자가 고치지 않은 앱만 새 버전으로 바꾼다. 고친 앱은 그대로 둔다."""
+        state = self._tabs_state()
+        for app_id, f in self._bundled_src().items():
+            data = f.read_bytes()
+            src_hash = _sha(data)
+            if app_id not in state.get("installed_bundled", []):
+                text = data.decode("utf-8")
+                meta = _html_meta(text)
+                self.add(meta.get("name") or app_id, text, meta.get("icon") or "🧩", app_id=app_id, bundled=True)
+                self._set_manifest(app_id, bundled_hash=src_hash)
+                state.setdefault("installed_bundled", []).append(app_id)
                 continue
-            meta = _html_meta(f.read_text(encoding="utf-8"))
-            self.add(meta.get("name") or app_id, f.read_text(encoding="utf-8"), meta.get("icon") or "🧩",
-                     app_id=app_id, bundled=True)
-            state.setdefault("installed_bundled", []).append(app_id)
+            d = self.dir / app_id
+            idx, man_p = d / "index.html", d / "manifest.json"
+            if not idx.is_file() or not man_p.is_file():
+                continue                       # 사용자가 지운 앱
+            try:
+                man = json.loads(man_p.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            cur = _sha(idx.read_bytes())
+            base = man.get("bundled_hash")
+            if base is None:                   # 이 기능 전에 설치된 앱: 설치 뒤 index.html을 건드리지 않았으면 원본으로 본다
+                same_time = abs(idx.stat().st_mtime - man_p.stat().st_mtime) < 5
+                base = cur if (cur == src_hash or same_time) else ""
+                self._set_manifest(app_id, bundled_hash=base)
+            if cur == base and base != src_hash:
+                idx.write_bytes(data)
+                self._set_manifest(app_id, bundled_hash=src_hash, size=len(data))
         self._save_tabs_state(state)
+
+    def _set_manifest(self, app_id: str, **kw):
+        m = self.dir / app_id / "manifest.json"
+        man = json.loads(m.read_text(encoding="utf-8"))
+        man.update(kw)
+        m.write_text(json.dumps(man, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _file_hash(self, p: Path) -> str:
+        st = p.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        c = self._hash_cache.get(str(p))
+        if c and c[0] == key:
+            return c[1]
+        h = _sha(p.read_bytes())
+        self._hash_cache[str(p)] = (key, h)
+        return h
+
+    def is_modified(self, app_id: str) -> bool:
+        """기본 제공 앱을 사용자가 고쳤는지(원본과 다른지)."""
+        f = self._bundled_src().get(app_id)
+        idx = self.dir / app_id / "index.html"
+        if not f or not idx.is_file():
+            return False
+        return self._file_hash(idx) != self._file_hash(f)
+
+    def restore_bundled(self, app_id: str) -> dict:
+        """고친 기본 제공 앱을 ADDi+에 들어 있는 원본으로 되돌린다(같은 폴더의 다른 파일은 그대로)."""
+        f = self._bundled_src().get(app_id)
+        if not f:
+            raise ValueError("기본 제공 앱이 아닙니다.")
+        data = f.read_bytes()
+        d = self.dir / app_id
+        d.mkdir(exist_ok=True)
+        (d / "index.html").write_bytes(data)
+        if not (d / "manifest.json").is_file():
+            meta = _html_meta(data.decode("utf-8"))
+            return self.add(meta.get("name") or app_id, data.decode("utf-8"), meta.get("icon") or "🧩",
+                            app_id=app_id, bundled=True) | {"bundled_hash": _sha(data)}
+        self._set_manifest(app_id, bundled_hash=_sha(data), size=len(data))
+        return json.loads((d / "manifest.json").read_text(encoding="utf-8"))
 
     def _tabs_state(self) -> dict:
         try:
@@ -259,18 +343,140 @@ class Apps:
         out = []
         for d in sorted(self.dir.iterdir()):
             m = d / "manifest.json"
-            if m.is_file() and (d / "index.html").is_file():
-                try:
-                    out.append(json.loads(m.read_text(encoding="utf-8")))
-                except ValueError:
-                    pass
+            if not d.is_dir() or not (d / "index.html").is_file():
+                continue
+            if not m.is_file():
+                man = self._adopt(d)            # 사용자가 폴더째 넣은 앱
+                if man:
+                    out.append(man)
+                continue
+            try:
+                man = json.loads(m.read_text(encoding="utf-8-sig"))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(man, dict):
+                continue
+            man["id"] = d.name                 # 폴더 이름이 곧 앱 ID(manifest를 복사해 와도 섞이지 않게)
+            out.append(man)
         return out
+
+    def _adopt(self, d: Path) -> dict | None:
+        """apps/<폴더>/index.html만 있는 폴더를 앱으로 등록한다(manifest.json을 만든다)."""
+        if not APP_ID_RE.fullmatch(d.name) or d.name.startswith(".") or d.name in {t["id"] for t in BUILTIN_TABS}:
+            return None
+        text = self.html(d.name)
+        if text is None:
+            return None
+        meta = _html_meta(text)
+        man = {"id": d.name, "name": (meta.get("name") or d.name)[:30], "icon": (meta.get("icon") or "🧩")[:4],
+               "bundled": False, "added": time.strftime("%Y-%m-%d %H:%M"), "size": len(text.encode("utf-8")),
+               "adopted": True}
+        try:
+            (d / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            return None
+        return man
+
+    def folder(self, app_id: str) -> Path:
+        d = self.dir / app_id
+        if not APP_ID_RE.fullmatch(app_id or "") or not (d / "index.html").is_file():
+            raise ValueError("없는 앱입니다.")
+        return d
+
+    # ------------------------------------------------ 앱 폴더의 파일(설정 파일 등)
+    def _app_path(self, app_id: str, name: str) -> tuple[Path, str]:
+        d = self.folder(app_id)
+        rel = str(name or "").replace("\\", "/").strip().strip("/")
+        parts = [x for x in rel.split("/") if x not in ("", ".")]
+        if not parts or any(x == ".." or ":" in x or x.startswith(".") for x in parts) or len(rel) > 260:
+            raise ValueError(f"쓸 수 없는 파일 이름입니다: {name}")
+        p = d.joinpath(*parts)
+        root = d.resolve()
+        if root not in p.resolve().parents:
+            raise ValueError(f"앱 폴더 밖의 파일입니다: {name}")
+        return p, "/".join(parts)
+
+    def files(self, app_id: str) -> list[dict]:
+        """앱 폴더의 파일 목록(manifest.json 제외, 숨김 파일 제외)."""
+        d = self.folder(app_id)
+        root = d.resolve()
+        out = []
+        for p in sorted(d.rglob("*")):
+            rel = p.relative_to(d)
+            if any(x.startswith(".") for x in rel.parts) or not p.is_file() or rel.as_posix() == "manifest.json":
+                continue
+            if root not in p.resolve().parents:
+                continue
+            st = p.stat()
+            out.append({"name": rel.as_posix(), "size": st.st_size, "mtime": int(st.st_mtime)})
+            if len(out) >= APP_FILES_MAX:
+                break
+        return out
+
+    def read_file(self, app_id: str, name: str) -> bytes:
+        p, rel = self._app_path(app_id, name)
+        if rel.lower() == "manifest.json" or not p.is_file():
+            raise ValueError(f"앱 폴더에 ‘{rel}’ 파일이 없습니다.")
+        if p.stat().st_size > APP_FILE_MAX:
+            raise ValueError("파일이 너무 큽니다(최대 20MB).")
+        return p.read_bytes()
+
+    def write_file(self, app_id: str, name: str, data: bytes) -> dict:
+        p, rel = self._app_path(app_id, name)
+        if rel.lower() in ("index.html", "manifest.json"):
+            raise ValueError("앱이 자기 index.html·manifest.json을 바꿀 수는 없습니다.")
+        if p.suffix.lower() in RUNNABLE_EXT:
+            raise ValueError(f"실행 파일 형식({p.suffix})은 쓸 수 없습니다.")
+        if len(data) > APP_WRITE_MAX:
+            raise ValueError("파일이 너무 큽니다(최대 10MB).")
+        if p.is_dir():
+            raise ValueError(f"‘{rel}’은(는) 폴더입니다.")
+        if not p.exists() and len(self.files(app_id)) >= APP_FILES_MAX:
+            raise ValueError("앱 폴더에 파일이 너무 많습니다.")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".addi-tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, p)
+        return {"name": rel, "size": len(data)}
+
+    def delete_file(self, app_id: str, name: str):
+        p, rel = self._app_path(app_id, name)
+        if rel.lower() in ("index.html", "manifest.json"):
+            raise ValueError("앱이 자기 index.html·manifest.json을 지울 수는 없습니다.")
+        if not p.is_file():
+            raise ValueError(f"앱 폴더에 ‘{rel}’ 파일이 없습니다.")
+        p.unlink()
+
+    def watch(self, app_id: str = "") -> dict:
+        """바뀐 것을 화면이 알아채도록 짧은 지문을 돌려준다.
+        apps: 앱 폴더가 생기거나 지워지거나 이름·아이콘이 바뀜 / html: 그 앱의 index.html / files: 그 앱 폴더의 나머지 파일."""
+        acc = []
+        for d in sorted(self.dir.iterdir()):
+            if d.is_dir() and (d / "index.html").is_file():
+                m = d / "manifest.json"
+                acc.append(f"{d.name}:{m.stat().st_mtime_ns if m.is_file() else 0}")
+        out = {"apps": _sha("|".join(acc).encode())[:16], "html": "", "files": ""}
+        if app_id:
+            try:
+                d = self.folder(app_id)
+            except ValueError:
+                return out
+            st = (d / "index.html").stat()
+            out["html"] = f"{st.st_mtime_ns}:{st.st_size}"
+            out["files"] = _sha("|".join(f"{f['name']}:{f['size']}:{f['mtime']}" for f in self.files(app_id)
+                                         if f["name"] != "index.html").encode())[:16]
+        return out
+
 
     def tabs(self) -> list[dict]:
         st = self._tabs_state()
         items = [dict(t) for t in BUILTIN_TABS] + [dict(a, builtin=False) for a in self.list()]
         for t in items:
             t["hidden"] = t["id"] in st.get("hidden", [])
+            if not t["builtin"]:
+                t["dir"] = str(self.dir / t["id"])
+                if t.get("bundled"):
+                    t["modified"] = self.is_modified(t["id"])
         order = {k: i for i, k in enumerate(st.get("order", []))}
         pos = {t["id"]: 1000 + i for i, t in enumerate(items)}
         items.sort(key=lambda t: order.get(t["id"], pos[t["id"]]))
@@ -324,7 +530,10 @@ class Apps:
         p = self.dir / app_id / "index.html"
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", app_id) or not p.is_file():
             return None
-        return p.read_text(encoding="utf-8")
+        try:
+            return p.read_text(encoding="utf-8-sig")       # 메모장이 붙이는 BOM도 읽는다
+        except UnicodeDecodeError:
+            return p.read_text(encoding="cp949", errors="replace")  # ANSI(한글 윈도우)로 저장한 경우
 
 
 def _html_meta(text: str) -> dict:

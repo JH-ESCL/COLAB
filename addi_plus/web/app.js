@@ -119,8 +119,9 @@ function showView() {
       allow: "clipboard-write",
     });
     frame.addEventListener("load", () => postTheme(frame));
-    v = h("section", { class: "view", "data-app": activeTab }, frame);
+    v = h("section", { class: "view", "data-app": activeTab, "data-fresh": "1" }, frame);   // 앱 폴더 지켜보기의 기준점
     $("#app-views").append(v);
+    setTimeout(() => appWatchTick(), 0);     // 앱 폴더 지켜보기 기준점을 바로 잡는다
   }
   v.classList.add("on");
 }
@@ -128,6 +129,9 @@ function tabMenu(t, e) {
   const items = [["탭 숨기기", () => setHidden(t.id, true)]];
   if (!t.builtin) {
     items.push(["다시 불러오기", () => { const v = $(`.view[data-app="${CSS.escape(t.id)}"]`); if (v) v.remove(); showView(); }]);
+    items.push(["📂 앱 폴더 열기", () => openAppFolder(t)]);
+    items.push(["🧑‍💻 코딩 탭에서 AI로 고치기", () => editAppWithAI(t)]);
+    if (t.bundled && t.modified) items.push(["↺ 원래 버전으로 되돌리기", () => restoreApp(t)]);
     items.push(["앱 삭제", () => removeApp(t), "danger"]);
   }
   if (t.id === "chat") items.length = 0;
@@ -692,7 +696,8 @@ function renderAppList() {
     box.append(h("div", { class: "app-row" },
       h("span", { class: "ai", text: t.icon }),
       h("span", { class: "an" }, t.name, h("small", { text: t.builtin ? "기본 탭" :
-        `HTML 앱${t.version ? " v" + t.version : ""}${t.author ? " · " + t.author : ""} · ${t.added || ""}${t.bundled ? " · 기본 제공" : ""}${t.share_id ? " · 공유됨" : ""}` })),
+        `HTML 앱${t.version ? " v" + t.version : ""}${t.author ? " · " + t.author : ""} · ${t.added || ""}${t.bundled ? " · 기본 제공" : ""}${t.modified ? " · 직접 고침" : ""}${t.share_id ? " · 공유됨" : ""}` })),
+      t.builtin ? h("span", { style: "width:34px" }) : h("button", { class: "icon-btn", text: "✏️", title: "앱 고치기·폴더 열기", onclick: e => editMenu(e, t) }),
       t.builtin ? h("span", { style: "width:34px" }) : h("button", { class: "icon-btn", text: "📤", title: "내보내기·공유", onclick: e => shareMenu(e, t) }),
       h("button", { class: "icon-btn", text: "↑", title: "위로", disabled: i === 0, onclick: () => moveTab(t.id, -1) }),
       h("button", { class: "icon-btn", text: "↓", title: "아래로", disabled: i === S.tabs.length - 1, onclick: () => moveTab(t.id, 1) }),
@@ -978,6 +983,20 @@ window.addEventListener("message", async e => {
         reply({ result: appId === VIDEO_APP ? vr : hidePaths(vr) });
         break;
       }
+      case "files": {       // addi.files.*: 앱이 자기 폴더(apps/<앱 ID>/)의 설정 파일 등을 읽고 씀. 다른 앱 폴더는 못 봄
+        const t = (S.tabs || []).find(x => x.id === appId);
+        if (!t || t.builtin) throw new Error("앱 폴더 파일은 탭에 추가한 앱에서만 쓸 수 있습니다.");
+        const base = `apps/${encodeURIComponent(appId)}/files`, op = String(p.op || "");
+        if (op === "list") { const r = await api(base); reply({ result: { files: r.files } }); break; }
+        if (op === "read") { reply({ result: await api(base + "/read", { body: { name: p.name, as: p.as === "b64" ? "b64" : "text" } }) }); break; }
+        if (op === "write" || op === "delete") {
+          const body = { name: p.name }; if (op === "write") { if (p.b64 !== undefined) body.b64 = p.b64; else body.text = String(p.text ?? ""); }
+          const r = await api(`${base}/${op}`, { body });
+          APPWATCH.quiet.add(appId);        // 앱이 스스로 바꾼 것은 onChange로 다시 알리지 않는다
+          reply({ result: r }); break;
+        }
+        throw new Error("알 수 없는 파일 요청: " + op);
+      }
       case "tools": { const r = await api("bridge/tools"); reply({ result: r.tools }); break; }
       case "callTool": {
         const sid = appId + ":" + d.id; let result = null, err = "", runId = "";
@@ -1015,6 +1034,78 @@ window.addEventListener("message", async e => {
     }
   } catch (x) { reply({ error: x.message }); }
 });
+
+/* ================================================================ 앱 폴더 지켜보기
+   %LOCALAPPDATA%\ADDi+\apps\<앱 ID>\ 를 사용자가 직접 고치면 바로 반영한다.
+   - 폴더에 index.html을 가진 새 폴더를 넣으면 → 탭 목록에 나타남
+   - 보고 있는 앱의 index.html을 고쳐 저장하면 → 그 탭을 다시 불러옴
+   - 설정 파일 등 나머지 파일이 바뀌면 → 앱에 addi.files.onChange로 알림 */
+const APPWATCH = { apps: "", html: {}, files: {}, quiet: new Set(), busy: false };
+async function appWatchTick() {
+  if (APPWATCH.busy || document.hidden || !S || !S.tabs) return;
+  const t = S.tabs.find(x => x.id === activeTab && !x.builtin);
+  APPWATCH.busy = true;
+  try {
+    const r = await api("apps/watch" + (t ? "?id=" + encodeURIComponent(t.id) : ""));
+    if (r.apps !== APPWATCH.apps) {      // 처음 한 번도 맞춰 본다(화면을 연 사이에 폴더가 생겼을 수 있음)
+      const before = new Set(S.tabs.map(x => x.id));
+      const tr = await api("tabs"); S.tabs = tr.tabs; renderTabs(); renderAppList();
+      const added = S.tabs.filter(x => !before.has(x.id));
+      if (added.length) toast(`앱 폴더에서 새 앱을 찾았습니다: ${added.map(x => x.icon + " " + x.name).join(", ")}`, 4500);
+    }
+    APPWATCH.apps = r.apps;
+    if (t && r.html) {
+      const v = $(`.view[data-app="${CSS.escape(t.id)}"]`);
+      const prevHtml = APPWATCH.html[t.id], prevFiles = APPWATCH.files[t.id];
+      APPWATCH.html[t.id] = r.html; APPWATCH.files[t.id] = r.files;
+      if (v && v.dataset.fresh) { delete v.dataset.fresh; APPWATCH.quiet.delete(t.id); }   // 방금 새로 연 탭은 이미 최신
+      else if (prevHtml && prevHtml !== r.html && v) {
+        v.remove(); showView(); toast(`‘${t.name}’ 앱 파일이 바뀌어 다시 불러왔습니다.`, 3000);
+      } else if (prevFiles !== undefined && prevFiles !== r.files && v) {
+        if (APPWATCH.quiet.has(t.id)) APPWATCH.quiet.delete(t.id);
+        else {
+          const fl = await api(`apps/${encodeURIComponent(t.id)}/files`).catch(() => ({ files: [] }));
+          const f = $(".app-frame", v);
+          try { f.contentWindow.postMessage({ __addi: 1, type: "files", files: fl.files }, "*"); } catch { /* 로드 전 */ }
+        }
+      } else APPWATCH.quiet.delete(t.id);
+    }
+  } catch { /* 다음에 다시 */ }
+  APPWATCH.busy = false;
+}
+setInterval(appWatchTick, 2000);
+window.addEventListener("focus", () => appWatchTick());
+
+/* 앱 고치기: 폴더 열기 · 코딩 탭에서 AI로 고치기 · 기본 앱 되돌리기 */
+async function openAppFolder(t) {
+  try { const r = await api(`apps/${encodeURIComponent(t.id)}/folder`, { body: {} }); toast("앱 폴더를 열었습니다: " + r.dir, 4000); }
+  catch (er) { toast(er.message, 4000); }
+}
+async function editAppWithAI(t) {
+  if (!t.dir) return;
+  $("#settings").hidden = true;
+  switchTab("code");
+  await cNew(t.dir);
+  const inp = $("#c-input");
+  if (inp && !inp.value) inp.value = `이 폴더는 ADDi+ ‘${t.name}’ 앱입니다(index.html). `;
+  inp?.focus();
+}
+async function restoreApp(t) {
+  if (!confirm(`‘${t.name}’ 앱을 ADDi+에 들어 있는 원래 버전으로 되돌릴까요?\n직접 고친 index.html 내용이 사라집니다(폴더의 다른 파일은 그대로).`)) return;
+  try {
+    const r = await api(`apps/${encodeURIComponent(t.id)}/restore`, { body: {} });
+    S.tabs = r.tabs; const v = $(`.view[data-app="${CSS.escape(t.id)}"]`); if (v) v.remove();
+    renderTabs(); renderAppList(); toast(`‘${t.name}’ 앱을 원래대로 되돌렸습니다.`);
+  } catch (er) { toast(er.message, 4000); }
+}
+function editMenu(e, t) {
+  const items = [
+    ["📂 앱 폴더 열기 (설정 파일 넣기·index.html 직접 고치기)", () => openAppFolder(t)],
+    ["🧑‍💻 코딩 탭에서 AI로 고치기", () => editAppWithAI(t)],
+  ];
+  if (t.bundled && t.modified) items.push(["↺ 원래 버전으로 되돌리기", () => restoreApp(t), "danger"]);
+  popMenu(e.clientX, e.clientY, items);
+}
 
 /* ================================================================ 아티팩트 (대화에서 만든 앱·페이지·차트) */
 const ART = { cur: null, sdk: null };
