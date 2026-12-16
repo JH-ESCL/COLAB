@@ -50,6 +50,12 @@
     - **수식 변환기**: 일반 텍스트·LaTeX 수식 → LaTeX·MathML(Word/PowerPoint)·한글(HWP) 수식, 단위 변환, 공학 계산기. 인터넷 없이 동작합니다.
     - **논문 읽기 도우미**: PDF 논문 보기 + 요약·질문하기·그림/표 설명·참고문헌 정리. LLM은 **ADDi+에 연결된 서버·모델**을 그대로 씁니다(⚙에서 모델·언어만 고름).
     - 두 앱은 단독 HTML 파일로도 쓸 수 있고, 단독 파일을 고친 뒤 `python tools/embed_standalone_apps.py <수식변환기.html> <논문_읽기_도우미.html>`로 다시 옮깁니다.
+  - **앱 폴더·직접 고치기**: 앱마다 `%LOCALAPPDATA%\ADDi+\apps\<앱 ID>\` 폴더가 있습니다(예: `apps\eqconv`, `apps\app_1a2b3c4d`).
+    앱 관리의 **✏️** 또는 탭 오른쪽 클릭 메뉴에서 열 수 있습니다.
+    - **설정 파일**: 이 폴더에 `settings.json` 같은 파일을 넣으면 앱이 `addi.files`로 읽습니다. 앱을 보고 있을 때 파일을 바꾸면 앱에 바로 알려 줍니다(`addi.files.onChange`).
+    - **앱 고치기**: `index.html`을 메모장·VS Code 등으로 고쳐 저장하면 그 탭이 저절로 다시 열립니다. **🧑‍💻 코딩 탭에서 AI로 고치기**를 누르면 앱 폴더를 작업 폴더로 열어 AI에게 고쳐 달라고 할 수 있습니다.
+    - **새 앱**: `apps` 폴더에 `index.html`이 든 새 폴더(이름은 영문·숫자·`_`·`-`)를 넣으면 몇 초 안에 탭이 생깁니다. 이름·아이콘은 `<title>`과 `<meta name="addi-icon" content="🔧">`에서 가져옵니다.
+    - **기본 제공 앱**: 고치지 않은 기본 앱은 ADDi+를 새 버전으로 바꿀 때 함께 새 버전이 됩니다. 직접 고친 앱은 그대로 두고 앱 목록에 ‘직접 고침’으로 표시하며, ✏️ → **원래 버전으로 되돌리기**로 돌릴 수 있습니다(폴더의 다른 파일은 그대로).
 
 ## 📚 문서 검색 앱 (v1.4.0)
 등록한 폴더의 문서를 읽어 색인하고, 질문하면 **그 문서만 근거로** 출처 번호와 함께 답합니다(RAG).
@@ -138,6 +144,14 @@ await addi.chat({ prompt: "...", tools: ["matlab"], onTool: ev => console.log(ev
 const hits = await addi.docs.search("출장비 한도", { k: 5 });         // [{name, path, loc, text, score, id}]
 const r = await addi.docs.ask("출장비 한도는?", {}, (tok, full) => out.textContent = full);
 // r = {answer: "…[1]", sources: [{n, name, loc, text, path}], cited: [1]}
+
+// 앱 폴더의 파일 (%LOCALAPPDATA%\ADDi+\apps\<앱 ID>\ — 자기 폴더만 보임)
+const cfg = await addi.files.json("settings.json", { 단위: "mm" });   // 없으면 기본값. 메모장 UTF-8·ANSI 모두 읽음
+const txt = await addi.files.read("conf/목록.txt");                     // 하위 폴더도 됨
+const logo = await addi.files.dataUrl("logo.png");                      // <img src>에 바로
+await addi.files.list();                                                 // [{name, size, mtime}]
+await addi.files.write("state.json", { last: Date.now() });              // 문자열·객체·Blob. index.html·실행 파일(.exe·.js 등)은 못 씀
+addi.files.onChange(list => location.reload());                          // 사용자가 폴더의 파일을 바꾸면
 
 // 동영상 (동영상 편집 앱과 같은 ffmpeg 엔진)
 const { added } = await addi.video.pick();                            // 파일 열기 창 → [{id, name, kind, duration, width, height, has_audio}]

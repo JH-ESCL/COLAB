@@ -31,7 +31,7 @@ from plugins import Plugins
 import pylibs
 import videoedit
 import roles as R
-from store import AUTHOR, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
+from store import AUTHOR, RUNNABLE_EXT, VERSION, Apps, Config, Store, app_home, html_meta, resource_dir
 
 # 윈도우 레지스트리가 .js를 text/plain 등으로 잘못 알려 주는 경우가 있어 웹 형식은 직접 정한다(nosniff 때문에 중요)
 for _ext, _type in ((".js", "application/javascript"), (".mjs", "application/javascript"), (".css", "text/css"),
@@ -1098,10 +1098,7 @@ def excel_csv(name: str, data: bytes) -> bytes:
 
 
 # 더블클릭하면 실행되는 형식: 저장 창 없이 다운로드 폴더에 둘 때는 .txt를 붙여 실행되지 않게 한다
-RUNNABLE_EXT = {".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
-                ".wsf", ".wsh", ".hta", ".lnk", ".url", ".msi", ".msp", ".cpl", ".reg", ".jar", ".dll", ".inf",
-                ".scf", ".msc", ".application", ".appref-ms", ".gadget", ".chm", ".iso", ".img", ".vhd", ".vhdx",
-                ".settingcontent-ms", ".library-ms", ".search-ms"}
+# RUNNABLE_EXT(실행될 수 있는 확장자)는 store.py에 있다.
 
 
 def safe_download_name(name: str) -> str:
@@ -1473,6 +1470,16 @@ class Handler(BaseHTTPRequestHandler):
             if len(seg) == 2 and method == "DELETE":
                 core.apps.remove(seg[1])
                 return self.json({"tabs": core.apps.tabs()})
+            if seg[1:] == ["watch"] and method == "GET":       # 앱 폴더가 바뀌었는지(화면이 몇 초마다 물음)
+                return self.json(core.apps.watch((q.get("id") or [""])[0]))
+            if len(seg) >= 3 and seg[2] == "files":            # 앱 폴더의 설정 파일 등 (화면이 그 앱 대신 부름)
+                return self._app_files(method, seg[1], seg[3:], q)
+            if len(seg) == 3 and seg[2] == "restore" and method == "POST":
+                core.apps.restore_bundled(seg[1])
+                return self.json({"tabs": core.apps.tabs()})
+            if len(seg) == 3 and seg[2] == "folder" and method == "POST":   # 앱 폴더를 탐색기로 열기
+                open_in_explorer(core.apps.folder(seg[1]))
+                return self.json({"ok": True, "dir": str(core.apps.folder(seg[1]))})
             if len(seg) == 3 and seg[2] == "export" and method == "POST":     # .html / .zip(MCP 설정 포함)
                 b = self.body()
                 if b.get("format") == "zip":
@@ -1524,12 +1531,40 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("폴더가 없습니다.")
             open_in_explorer(p)
             return self.json({"ok": True})
+        if head == "tabs" and method == "GET":
+            return self.json({"tabs": core.apps.tabs()})
         if head == "tabs" and method == "POST":
             b = self.body()
             core.apps.set_tabs(b.get("order"), b.get("hidden"))
             return self.json({"tabs": core.apps.tabs()})
         return self.err("없는 API", 404)
 
+
+    def _app_files(self, method: str, app_id: str, rest: list, q: dict):
+        """addi.files.*: 앱이 자기 폴더(apps/<id>/)의 파일만 읽고 쓴다. 어느 앱인지는 화면(app.js)이 iframe으로 정한다."""
+        apps = self.core.apps
+        if not rest and method == "GET":
+            return self.json({"files": apps.files(app_id), "dir": str(apps.folder(app_id))})
+        b = self.body() if method == "POST" else {}
+        name = b.get("name") or ""
+        if rest == ["read"] and method == "POST":
+            data = apps.read_file(app_id, name)
+            if b.get("as") == "b64":
+                return self.json({"b64": base64.b64encode(data).decode()})
+            try:
+                return self.json({"text": data.decode("utf-8-sig")})
+            except UnicodeDecodeError:
+                return self.json({"text": data.decode("cp949", errors="replace")})   # 한글 윈도우 메모장(ANSI)
+        if rest == ["write"] and method == "POST":
+            if "b64" in b:
+                data = base64.b64decode(b.get("b64") or "", validate=False)
+            else:
+                data = str(b.get("text") or "").encode("utf-8")
+            return self.json(apps.write_file(app_id, name, data))
+        if rest == ["delete"] and method == "POST":
+            apps.delete_file(app_id, name)
+            return self.json({"ok": True})
+        return self.err("없는 API", 404)
 
     def _missing(self, req: list[str]) -> list[str]:
         """앱이 쓰는데 이 PC에 연결(설정)되지 않은 MCP 서버."""

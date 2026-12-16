@@ -23,6 +23,16 @@
  *   await addi.docs.status()                                     // 등록 폴더·색인 진행 상황
  *   tools: ["filesystem", "matlab/model_read"]                   // 쓸 서버·도구만 고르기,  onTool: ev => …  // 도구 사용 알림
  *
+ *   앱 폴더의 파일(%LOCALAPPDATA%\ADDi+\apps\<앱 ID>\ — 설정 파일 등을 넣어 두면 앱이 읽음)
+ *   await addi.files.list()                    // [{name, size, mtime}]  (하위 폴더는 "conf/a.json"처럼)
+ *   await addi.files.read("settings.json")     // 글(UTF-8·BOM·ANSI 모두)   파일이 없으면 오류
+ *   await addi.files.json("settings.json", {}) // JSON으로 읽기, 없으면 기본값
+ *   await addi.files.dataUrl("logo.png")       // <img src>에 바로 넣을 data: 주소
+ *   await addi.files.bytes("data.bin")         // Uint8Array
+ *   await addi.files.write("settings.json", {a: 1})   // 문자열·객체(JSON)·Blob·Uint8Array. index.html·실행 파일은 못 씀
+ *   await addi.files.remove("old.txt")
+ *   addi.files.onChange(list => …)            // 누가 폴더의 파일을 바꾸면(메모장 저장 등) 알림
+ *
  *   동영상(‘동영상 편집’ 탭과 같은 ffmpeg 엔진)
  *   await addi.video.status()                 // {ffmpeg, media:[{id, name, kind, duration, width, height, has_audio}], media_base}
  *   await addi.video.pick()                   // '파일 열기' 창에서 동영상·소리·그림 고르기 → {added:[…]}
@@ -34,7 +44,7 @@
   "use strict";
   if (window.addi) return;
   var pend = {}, seq = 0;
-  var themeFns = [];
+  var themeFns = [], fileFns = [];
   function call(method, params, onEvent) {
     var id = "r" + (++seq) + "_" + Date.now();
     var p = new Promise(function (res, rej) {
@@ -63,6 +73,7 @@
     var d = e.data;
     if (!d || d.__addi !== 1) return;
     if (d.type === "theme") { applyTheme(d.theme); return; }
+    if (d.type === "files") { fileFns.forEach(function (fn) { try { fn(d.files || []); } catch (e) { console.error(e); } }); return; }
     var p = pend[d.id];
     if (!p) return;
     if (d.event) { if (p.onEvent) p.onEvent(d.event); return; }
@@ -132,6 +143,40 @@
       settings: function (s) { return call("docs", { op: "settings", settings: s }); },
       open: function (path, folder) { return call("docs", { op: "open", path: String(path), folder: !!folder }); }
     },
+    files: {
+      list: function () { return call("files", { op: "list" }).then(function (r) { return r.files; }); },
+      read: function (name) { return call("files", { op: "read", name: String(name) }).then(function (r) { return r.text; }); },
+      json: function (name, def) {
+        var hasDef = arguments.length > 1;
+        return call("files", { op: "read", name: String(name) }).then(function (r) {
+          try { return JSON.parse(r.text); } catch (e) { throw new Error("‘" + name + "’ JSON 형식 오류: " + e.message); }
+        }, function (e) { if (hasDef && /파일이 없습니다/.test(e.message)) return def; throw e; });
+      },
+      bytes: function (name) {
+        return call("files", { op: "read", name: String(name), as: "b64" }).then(function (r) {
+          var s = atob(r.b64), u = new Uint8Array(s.length);
+          for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+          return u;
+        });
+      },
+      dataUrl: function (name, type) {
+        return call("files", { op: "read", name: String(name), as: "b64" }).then(function (r) {
+          return "data:" + (type || mimeOf(String(name))) + ";base64," + r.b64;
+        });
+      },
+      write: function (name, content) {
+        name = String(name);
+        if (content instanceof Blob) return content.arrayBuffer().then(function (buf) { return call("files", { op: "write", name: name, b64: b64of(buf) }); });
+        if (content instanceof ArrayBuffer || ArrayBuffer.isView(content)) {
+          var buf = content instanceof ArrayBuffer ? content : content.buffer.slice(content.byteOffset, content.byteOffset + content.byteLength);
+          return call("files", { op: "write", name: name, b64: b64of(buf) });
+        }
+        var text = typeof content === "string" ? content : JSON.stringify(content, null, 2);
+        return call("files", { op: "write", name: name, text: text });
+      },
+      remove: function (name) { return call("files", { op: "delete", name: String(name) }); },
+      onChange: function (fn) { if (typeof fn === "function") fileFns.push(fn); }
+    },
     video: {
       status: function () { return call("video", { op: "status" }); },
       pick: function () { return call("video", { op: "pick" }); },
@@ -171,6 +216,13 @@
   var EXT = { "text/csv": ".csv", "application/json": ".json", "text/plain": ".txt", "text/html": ".html",
               "image/png": ".png", "image/jpeg": ".jpg", "image/svg+xml": ".svg", "application/pdf": ".pdf",
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx" };
+  function mimeOf(name) {
+    var ext = (name.split(".").pop() || "").toLowerCase();
+    var M = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", svg: "image/svg+xml", webp: "image/webp",
+              ico: "image/x-icon", json: "application/json", txt: "text/plain", csv: "text/csv", css: "text/css", pdf: "application/pdf",
+              mp3: "audio/mpeg", wav: "audio/wav", mp4: "video/mp4", woff2: "font/woff2", ttf: "font/ttf" };
+    return M[ext] || "application/octet-stream";
+  }
   function isFileUrl(href) { return /^(blob:|data:)/i.test(href || ""); }
   function b64of(buf) {
     var bytes = new Uint8Array(buf), out = "", i, CH = 0x8000;
