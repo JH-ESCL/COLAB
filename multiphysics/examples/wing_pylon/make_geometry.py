@@ -34,6 +34,7 @@ def make(out_dir):
     os.makedirs(out_dir, exist_ok=True)
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setString("Geometry.OCCTargetUnit", "MM")      # STEP 단위 mm (같은 프로세스의 다른 설정과 무관하게)
 
     wing = _aero_wing()
     gmsh.model.add("wing")
